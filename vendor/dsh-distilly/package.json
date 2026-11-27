@@ -1,0 +1,22 @@
+{
+  "name": "dsh-distilly",
+  "version": "1.0.0",
+  "description": "Distilly for DeepSeek Harness: distills a colleague, relationship or celebrity (or yourself) from real source material into reusable Person Profile skills. Wraps the titanwings/distilly agent skill as a DSH plugin bundle.",
+  "type": "module",
+  "main": "./index.js",
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "skill"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {}
+}

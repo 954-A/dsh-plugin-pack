@@ -1,0 +1,4 @@
+# context-doctor bundle patch: mounts the plugin into this profile
+- insert:
+    - id: context-doctor
+      name: 'dsh-context-doctor'

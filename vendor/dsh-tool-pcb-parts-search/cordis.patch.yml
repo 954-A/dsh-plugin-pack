@@ -1,0 +1,4 @@
+# dsh bundle patch: inserts the PCB parts search plugin into a profile's layer stack (0806+).
+- insert:
+    - id: tool-pcb-parts-search
+      name: '@deepseek-ai/dsh-tool-pcb-parts-search'

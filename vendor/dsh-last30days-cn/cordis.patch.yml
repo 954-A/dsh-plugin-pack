@@ -1,0 +1,4 @@
+# Mounts the bundle row that registers the last30days-cn skill into ctx.skills.
+- insert:
+    - id: last30days-cn-skill
+      name: dsh-last30days-cn

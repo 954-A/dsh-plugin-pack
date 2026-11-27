@@ -1,0 +1,60 @@
+# 这些条目会被 setup.ps1 追加进你的 profile 的 cordis.patch.yml。
+# 规则：按 id 去重——已经存在的 id 不会被重复写入（重复 id 会让加载器崩溃）。
+
+# 搜索后端：modsearch 接管 web_search，网页抓取仍走 http
+- id: web
+  config:
+    searchProvider: modsearch
+    fetchProvider: http
+
+# 插件市场：放宽索引抓取超时，并加上国内可达的索引源
+- id: plugin-market
+  config:
+    fetchTimeoutMs: 45000
+    indexes:
+      - https://dshopen.org/index.json
+      - https://bruc3van.com/dsh-plugins/index.json
+      - https://dshmarket.com/index.json
+      - https://realoiyo.github.io/dsh-plugin-market/index.json
+
+# 图片路由：关掉渐进式工具（避免额外工具占位）
+- id: vision-router
+  config:
+    progressiveTools: false
+
+# 下面是各 bundle 的启用位（disabled: false）
+- id: dsh-whale-widget
+  disabled: false
+- id: dsh-video-skin
+  disabled: false
+- id: wallpaper-engine
+  disabled: false
+- id: wallpaper-engine-about-notice
+  disabled: false
+- id: wallpaper-engine-mascot-avatar
+  disabled: false
+- id: wallpaper-engine-media-bridge
+  disabled: false
+- id: wallpaper-engine-pet-link
+  disabled: false
+- id: wallpaper-engine-fx
+  disabled: false
+- id: wallpaper-engine-parallax
+  disabled: false
+- id: wallpaper-engine-fonts
+  disabled: false
+- id: dsh-memory-evolve
+  disabled: false
+- id: modsearch
+  disabled: false
+- id: dsh-search-pull
+  disabled: false
+- id: mcp-argo
+  disabled: false
+- id: tool-pcb-parts-search
+  disabled: false
+
+# 网页抓取插件：不需要先在输入框开「联网搜索」开关
+- id: dsh-web-access
+  config:
+    requireToggle: false

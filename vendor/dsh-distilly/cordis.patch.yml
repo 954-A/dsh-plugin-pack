@@ -1,0 +1,4 @@
+# distilly bundle patch: mounts the plugin into this profile
+- insert:
+    - id: distilly
+      name: 'dsh-distilly'

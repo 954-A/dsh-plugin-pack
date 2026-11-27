@@ -1,0 +1,5493 @@
+# 本机状态（临时停用某引擎、本机路径、本机调优）不要写在这里——config.yaml 随
+# argo 发版，写了会推给所有用户。改用同目录的 config.local.yaml（已 gitignore，
+# 见 config.local.yaml.example）：只写要改的键，深度合并，优先级最高。
+cache:
+  # db_path 刻意不写默认值：路径由 argo_paths 按平台惯例派生（Windows
+  # %LOCALAPPDATA%/unified-search；POSIX 遵循 $XDG_CACHE_HOME，已存在的历史目录
+  # ~/.cache/unified-search 继续沿用）。写死一个值会盖掉这套惯例——此前这一行就是
+  # literal ~/.cache/unified-search/cache.db，等于让 XDG / LOCALAPPDATA 永远轮不到
+  # 生效。要固定位置（多机共享、只读挂载、显式换目录）再取消注释改成自己的路径：
+  # db_path: ~/.cache/unified-search/cache.db
+  enabled: true
+  max_size_mb: 200
+  ttl: 3600
+# 通用兜底候选池（无匹配域时使用）。只声明「谁有资格进池」，顺序不是优先级：
+# 优先级由 scripts/source_selection.py 按 2026-10-26 实测先验 × 自适应分排序。
+# 池子不含 local_baidu（实测 4/4 零结果）与 wikipedia（查词条不是通用搜索）：
+# 它们留在池里只会在研究档占一次调用。keenable_free 暂不进池（2026-10-26
+# 实测一条城市查询返回地名错配，待复测）。octen 保留在末尾——它是通用源，
+# 额度耗尽时由配额层自动跳过，不该因为某台机器余额为空就从公共配置里删掉。
+# deepseek_search 是付费候选：预算内才进池，fast/budget 永不进，日常预算
+# 截断到 2 时通常轮不到，研究档参与；预算耗尽自动跳过（5 元/月≈1000 次）。
+# recovery L3 仍用 engine_policy.GENERAL_FREE_FALLBACK，不受这里影响。
+general_fallback:
+  engines:
+  - yuanbao
+  - tavily_free
+  - parallel_free
+  - firecrawl
+  - anysearch
+  - uapi
+  - local_bing
+  - octen
+  - deepseek_search
+domains:
+
+
+
+
+
+
+- desc: 小红书 REDSkill 技能检索/排行
+  engines_combo:
+  - redskill
+  - anysearch
+  fallback: anysearch
+  name: redskill_search
+  parallel: false
+  patterns:
+  - '(?i)(REDSkill|红[书薯]技能|小红书.*(skill|技能))'
+  # 小红书技能的**实际用途**远不止「技能」二字：封面、文案、模板、笔记、
+  # 带货、种草都是它覆盖的任务（实测 allSkills 里最大宗就是这些）。收窄到
+  # 只认「小红书 + 这些词」，既让「找小红书技能」的查询更准，也不抢通用
+  # 技能域的预算——redskill 已同时从 skill_search 的 combo 里移除。
+  - '(?i)(小红书|xhs)\s*[的]?\s*(封面|文案|模板|笔记|带货|种草|口播|脚本)'
+  - '(?i)(技能(排行|榜单|排行榜)|skill.*(rank|排行|榜))'
+  primary: redskill
+- desc: 跨生态 Agent 技能搜索（SkillsMP/ClawHub/explainx/skills.sh）
+  engines_combo:
+  - skillsmp
+  - clawhub
+  - explainx
+  - skills_sh
+  - anysearch
+  fallback: anysearch
+  name: skill_search
+  parallel: true
+  patterns:
+  - '(?i)(agent\s*skills?|技能(搜索|检索|市场|目录|库)|找(个|一?个)?技能|装(个|一?个)?技能|claude\s*skill|codex\s*skill|dsh\s*skill|skills?\.sh|skillsmp|clawhub)'
+  primary: skillsmp
+  # 域级源保底分。为什么需要：skills.sh 的 installs 与 explainx 的安装量是
+  # 「这个技能有多少人在用」的硬指标，而摘要里带着它；但五维精排的相关性
+  # 维度比对文本，通用源的文章标题更容易命中查询词，会把带安装量的技能
+  # 条目挤下去（与 dsh_plugin_search 同一现象）。保底让「有安装量数据」的
+  # 两个源不被纯文本匹配埋没。authority/freshness 仅在 evidence 可用时生效。
+  score_floors:
+    explainx: {relevance: 0.85, authority: 0.85, freshness: 0.8}
+    skills_sh: {relevance: 0.85, authority: 0.85, freshness: 0.8}
+- desc: DSH 插件搜索（DeepSeek Harness 插件目录）
+  engines_combo:
+  - dshopen
+  - deepseek1024
+  - dsh_hub
+  - anysearch
+  fallback: anysearch
+  name: dsh_plugin_search
+  parallel: true
+  patterns:
+  - '(?i)(dsh\s*(插件|plugin)|deepseek\s*harness\s*(插件|plugin)|dshopen)'
+  - '(?i)(dsh\s*插件(市场|目录|大全|推荐|排行|有哪些))'
+  primary: dshopen
+  # 域级源保底分。为什么需要：插件目录是「答案型」结果——用户找的是**可装的
+  # 东西**，不是关于插件的文章。而五维精排的「相关性」维度比对文本，通用源的
+  # 文章标题恰好含「DSH 记忆插件」全词，插件条目的摘要只写功能（「为 DSH 接入
+  # 记忆服务」），实测同批条目会被文章挤到 top-6 之外（RRF 阶段插件全赢，
+  # 五维重排后全输）。relevance 保底让插件不被文本匹配埋没；authority/
+  # freshness 保底抵消「插件发布时间早于文章」带来的时效劣势（后两维仅在
+  # evidence 可用时生效，与既有各域同口径）。
+  score_floors:
+    dshopen: {relevance: 0.9, authority: 0.9, freshness: 0.85}
+    deepseek1024: {relevance: 0.9, authority: 0.9, freshness: 0.85}
+    dsh_hub: {relevance: 0.85, authority: 0.85, freshness: 0.8}
+- desc: 微信公众号文章搜索
+  engines_combo:
+  - wechat_sogou
+  - sogou_weixin_browser
+  - anysearch
+  fallback: anysearch
+  name: wechat_search
+  parallel: false
+  patterns:
+  - (?i)(公众号|微信文章|微信公众号|wechat.*article|mp\.weixin)
+  - (?i)(搜狗微信|微信搜索|搜公众号)
+  primary: wechat_sogou
+- desc: Hacker News 搜索
+  engines_combo:
+  - hackernews
+  - anysearch
+  fallback: anysearch
+  name: hackernews_search
+  parallel: false
+  patterns:
+  - (?i)(hacker.?news|\bhn\b|news\.ycombinator)
+  - (?i)(hackernews|hn\s+search)
+  primary: hackernews
+- desc: Stack Overflow 搜索
+  engines_combo:
+  - stackoverflow
+  - stackexchange
+  - anysearch
+  fallback: anysearch
+  name: stackoverflow_search
+  parallel: false
+  patterns:
+  - (?i)(stack.?overflow|stackoverflow|编程问题|代码问题|技术问答)
+  - (?i)(python.*error|javascript.*error|java.*error|debug.*code|fix.*bug)
+  primary: stackoverflow
+- desc: 学术搜索（Google Scholar）
+  engines_combo:
+  - google_scholar
+  - arxiv
+  fallback: google_scholar
+  name: scholar_search
+  parallel: false
+  patterns:
+  - (?i)(google.?scholar|学术论文|论文搜索|research.*paper|journal.*article)
+  # 触发词只描述**检索意图**，不引用任何具体站点——尤其是盗版/影子图书馆
+  # 类站点名。配置是公开产物，出现站名既无功能价值（意图词已足够触发本域），
+  # 又会把本仓牵进它并不提供的服务：本域只把查询送往 google_scholar/arxiv。
+  # 门禁见 tests/test_public_config_compliance.py（双向锁定：既禁站名，
+  # 也要求下载意图词仍在，防「禁站名」被偷换成「删能力」）。
+  - (?i)(学术文献|学位论文|会议论文|论文下载|下载论文|文献下载|文献获取|全文获取)
+  primary: google_scholar
+- desc: V2EX 社区搜索
+  engines_combo:
+  - v2ex
+  - anysearch
+  fallback: anysearch
+  name: v2ex_search
+  parallel: false
+  patterns:
+  - (?i)(v2ex|v2ex\.com)
+  - (?i)(技术社区|程序员社区|开发者论坛)
+  primary: v2ex
+- desc: 同花顺热点/强势股
+  engines_combo:
+  - ths_hot
+  - anysearch
+  fallback: anysearch
+  name: ths_hot_search
+  parallel: false
+  patterns:
+  - (?i)(同花顺热点|强势股|涨停原因|题材归因|热点板块|今日强势)
+  - (?i)(hot stocks|trending stocks|market theme|动量因子|动量策略|momentum stocks?)
+  primary: ths_hot
+- desc: 财联社电报
+  engines_combo:
+  - cls_telegraph
+  - jin10
+  fallback: jin10
+  name: cls_telegraph_search
+  parallel: false
+  patterns:
+  # 「金十」让位给 jin10_flash（2026-10-22）：本域 patterns 含「快讯/财经快讯」，
+  # 与 jin10_flash 的触发词重叠——实测「金十 7x24 快讯」被本域截走（用财联社
+  # +金十双源去搜金十快讯）。unless 后落到 jin10_flash，财联社本域查询不受影响。
+  - match: '(?i)(财联社|cls\.cn|财联社电报|电报快讯|电报原文|快讯|财经快讯)'
+    unless: '(?i)(金十|jin10)'
+  primary: cls_telegraph
+- desc: 东财全球资讯
+  engines_combo:
+  - em_global_news
+  - cls_telegraph
+  fallback: cls_telegraph
+  name: em_news_search
+  parallel: false
+  patterns:
+  # 「金十」让位给 jin10_flash（2026-10-22）：本域 patterns 含 `7x24`，jin10_flash
+  # 的触发词含「金十|7x24快讯」，两域重叠——实测「金十 7x24 快讯」被本域截走。
+  # 让位后落到 jin10_flash；东财本域查询（东财资讯/全球资讯）不受影响。
+  - match: '(?i)(东财资讯|全球资讯|7x24|财经快讯|市场快讯)'
+    unless: '(?i)(金十|jin10)'
+  - (?i)(eastmoney news|global news|financial news)
+  primary: em_global_news
+- desc: 基金筛选/基金数据
+  engines_combo:
+  - eastmoney
+  - anysearch
+  fallback: anysearch
+  name: fund_query
+  parallel: false
+  patterns:
+  - match: '(?i)(基金净值|基金排行|基金经理|公募基金|私募基金|公募|私募|选基|买基金|基金定投|基金收益|基金持仓|基金代码|基金份额代码)'
+    unless: '(?i)(管理办法|条例|法规|规定|征求意见|证监会令|逐条解读|政策解读|立方米|平米)'
+  - (?i)\b(ETF|LOF|FOF)\b
+  primary: eastmoney
+  quote: true
+- desc: 美股申报文件（SEC EDGAR 官方全文检索）
+  engines_combo:
+  - sec_edgar
+  - anysearch
+  fallback: anysearch
+  name: sec_filings
+  parallel: false
+  patterns:
+  - (?i)\b(10-K|10-Q|8-K|13F|DEF 14A|S-1)\b
+  - (?i)(sec\s+filing|edgar|form\s+10-?[kq]|proxy\s+statement)
+  - (招股书|财报申报|年报申报|季报申报|证券申报|申报文件)
+  primary: sec_edgar
+- desc: 港股公告（港交所披露易一手公告）
+  engines_combo:
+  - hkex
+  - anysearch
+  fallback: anysearch
+  name: hk_filings
+  parallel: false
+  patterns:
+  - (?i)(港股|港交所|披露易|hkex|H股|红筹|同股不同权)
+  - (?i)\b\d{5}\.HK\b
+  primary: hkex
+- desc: 商品期货行情（上期所官方日行情）
+  engines_combo:
+  - shfe
+  - anysearch
+  fallback: anysearch
+  name: futures_market
+  parallel: false
+  patterns:
+  - (沪铜|沪铝|沪锌|沪铅|沪镍|沪锡|沪金|沪银|螺纹钢|热轧卷板|热卷|黄金期货|白银期货|原油期货|上期所|上海期货交易所)
+  - (?i)(\bSHFE\b|copper\s+futures|crude\s+oil\s+futures|rebar\s+futures)
+  primary: shfe
+- desc: 美股结构化财务（SEC XBRL companyfacts：营收/净利/资产/EPS 年度值）
+  engines_combo:
+  - sec_companyfacts
+  - anysearch
+  fallback: anysearch
+  name: us_fundamentals
+  parallel: false
+  patterns:
+  # 2026-10-25 补 unless：zh 词形的财务查询一律让位 stock_query（sina/eastmoney
+  # 对 A/US 两地上市都能交付，sec_companyfacts 只认 CIK，宁德时代这类 A 股
+  # 企业落本域全废）——与「XX 股价」既有分流约定同构：zh 词走 stock_query，
+  # 英文词形或美股语境才进本域。与 stock_query 新增的财务 pattern 成对出现，
+  # 改一处必须同步另一处。
+  - match: '(?i)(营收|营业收入|净利润|净利|利润|财务数据|财务指标|annual\s+revenue|revenue|net\s+income|earnings|financials|fundamentals|balance\s+sheet|资产负债表|现金流|cash\s+flow|\bEPS\b|每股收益|总资产|总负债|毛利)'
+    unless: '(?i)(A股|沪深|沪市|深市|上证|深证|北交所|创业板|科创板|年报|季报|财报|营收|营业收入|净利润|净利|利润|财务数据|财务指标|资产负债表|现金流|每股收益|总资产|总负债|毛利)'
+  primary: sec_companyfacts
+
+- desc: 美股筛选/分析（Finviz + Seeking Alpha；须排在 stock_query 前，避免「美股/ticker」被 A 股域吸走）
+  # 通用兜底源必须留在前 2 位（combo_budget=2，见 security_search 注）。
+  # finviz/seeking_alpha 皆为英文窄源，中文问法（「英伟达 财报」）两源皆 0；
+  # exa 5 条、anysearch 10 条。
+  engines_combo:
+  - finviz
+  - exa
+  - yahoo_finance
+  - seeking_alpha
+  - anysearch
+  - eastmoney
+  - tencent_kline
+  fallback: anysearch
+  name: us_stock
+  parallel: true
+  patterns:
+  - (?i)(NASDAQ|NYSE|美股|盘前|盘后|premarket|afterhours)
+  - (?i)\b(AAPL|TSLA|NVDA|MSFT|GOOG|GOOGL|AMZN|META|AMD|NFLX)\b
+  primary: finviz
+  early_stop_min_results: 1
+- desc: A股/港股行情与资金流（答案型快照，1 条即可 early-stop）
+  engines_combo:
+  - sina_quote
+  - tencent_quote
+  - em_flow
+  - eastmoney
+  - anysearch
+  fallback: anysearch
+  name: stock_query
+  parallel: false
+  patterns:
+  - (?i)(股价|行情|涨跌|K线|大盘|大盘指数|指数行情|股票指数|沪深指数|上证指数|涨停|跌停|行业板块|板块行情|概念板块|板块轮动|概念股)
+  - (?i)(\bstock\b|stock price|share price|market\s+cap)
+  - A股|港股|股票|ETF|板块
+  - (资金流|主力资金|北向|龙虎榜|大宗交易|换手率)
+  # 2026-10-25 补：财务数值/估值类。A/US 分流沿用「XX 股价」既有约定——
+  # zh 词且无美股标记进本域（sina/eastmoney 双地覆盖），美股标记与 10-K
+  # 让位 us_*。裸「财报/年报」是披露浏览归 financial_news（「英伟达 财报」
+  # 是双向锁既有约定），本域只收数值/估值词形；howto（怎么写年报/模板）
+  # 让位通用域。实测 A 股企业「年报 营收」「市盈率 估值」此前分别落
+  # us_fundamentals 与 chinese_general。us_fundamentals 同日加了对应的
+  # zh 词形 unless，两处成对。
+  - match: '(?i)(营收|营业收入|净利润|净利|利润|毛利率|市盈率|市净率|股息率|净资产收益率|\bROE\b|估值|现金流)'
+    unless: '(?i)(美股|NASDAQ|NYSE|纳斯达克|标普|10-?[KQ]|\bSEC\b|EDGAR|怎么写|模板|格式|范文|入门|公告)'
+  primary: sina_quote
+  quote: true
+  early_stop_min_results: 1
+  # 源保底分（score_floors）：行情快照是「答案型」结果，标题是数字而非网页，
+  # token 覆盖率天然低；权威/时效保底避免被陈旧新闻页压制。
+  # 由 search.local_five_dim_rerank 统一消费，新源改这里不改排序代码。
+  score_floors:
+    sina_quote: {relevance: 1.0, authority: 0.85, freshness: 0.85}
+    tencent_quote: {relevance: 1.0, authority: 0.85, freshness: 0.85}
+    em_flow: {relevance: 0.9, authority: 0.85, freshness: 0.85}
+- desc: 汇率/中间价查询（实时汇率快照 + 每日中间价牌价，答案型）
+  # 2026-10-16 新增。此前「人民币 汇率 中间价」类查询落到 macro_data：
+  # 该域 combo 以 fred/worldbank 打头且 early_stop_min_results=1，FRED 对
+  # 人民币汇率返回 0 条 → 零结果恢复链拉来 local_bing，交付维基/百科词条；
+  # 而 fx_rate 虽在 combo 里却位于次 5（fast 预算窗 2、auto 3，永不参与自动
+  # 路由），且单别名词（「人民币汇率」）会解析出 CNY→CNY 退化货币对。
+  # 本域把 FX 意图提到 macro_data 之前独拥：fx_rate 进位次 1 进预算窗，
+  # eastmoney（东方财富资讯检索，中间价/在岸离岸快讯的原生来源）进位次 2
+  # 补「今日中间价」的时效语义；frankfurter（ECB 官方参考价）留位次 3 走
+  # deep/恢复链。early_stop_min_results=3：fx_rate 一次只产 2 条（即期+
+  # 反向），不足以单独收工，强制 eastmoney 并行补位；3 条以上才停。
+  engines_combo:
+  - fx_rate
+  - cfets
+  - eastmoney
+  - frankfurter
+  - anysearch
+  fallback: anysearch
+  name: fx_query
+  parallel: true
+  patterns:
+  - match: '(?i)(中间价|牌价|汇率|外币兑换|换汇)'
+    # 代码语境里的「汇率/中间价」是在问库或接口，不是要今天的牌价。
+    # 实测「示例金融库 开源 接口 汇率 中间价 python github」被 fx_query
+    # 抢走，只返回一条 USD/CNY 中间价，用户要的库文档一条没有。
+    unless: '(?i)(python|github|api|接口|库|数据源|代码|开源|pip|npm|教程|安装)'
+  - (?i)(exchange\s+rate|fx\s+rate|currency\s+rate|usd\s*/?\s*cny|usdcny|cny\s*/?\s*usd|\bcnh\b|offshore\s+yuan)
+  - 离岸人民币|在岸人民币|离岸美元
+  - (人民币|美元|欧元|英镑|日元|港币|港元|加元|澳元|瑞郎|新加坡元).{0,6}(升值|贬值|买入价|卖出价|钞买价|汇买价|中间价|走势)
+  - (人民币|美元|欧元|英镑|日元|港币|港元|加元|澳元|瑞郎|新加坡元)\s*[/／兑対]\s*(人民币|美元|欧元|英镑|日元|港币|港元|加元|澳元|瑞郎|新加坡元)
+  - match: '(?i)外汇'
+    unless: '(?i)(储备|python|github|api|接口|库|数据源|代码|开源)'
+  primary: fx_rate
+  early_stop_min_results: 3
+  # 源保底分（score_floors）：汇率快照是「答案型」结果（标题是数字而非网页，
+  # token 覆盖率天然低）；权威/时效保底避免被泛新闻页压制。
+  score_floors:
+    fx_rate: {relevance: 1.0, authority: 0.85, freshness: 0.9}
+    eastmoney: {relevance: 0.9, authority: 0.8, freshness: 0.85}
+- desc: 宏观数据查询（FRED 时序数据 + 官方口径宏观值）
+  # 汇率/中间价意图由 fx_query 域独享（先于本域命中），本域不再声明
+  # 「汇率|兑人民币|兑美元」触发词；fx_rate/frankfurter 留在 combo 供
+  # deep/research 与零结果恢复链触达（test_domain_zero_result_recovery 锁定）。
+  engines_combo:
+  - fred
+  - worldbank
+  - nbs_stats
+  - eurostat
+  - fx_rate
+  - frankfurter
+  - anysearch
+  fallback: anysearch
+  name: macro_data
+  parallel: false
+  patterns:
+  - (?i)(美国|美).{0,4}(CPI|通胀|失业率|非农|PPI|GDP增速|零售销售|M2|PCE)
+  - (通胀率|失业率|非农就业|国债收益率|美债收益率|十年期国债|10年期国债|三十年期国债|30年期国债|两年期国债|2年期国债|联邦基金利率|美联储利率|隔夜回购|SOFR|美元指数|货币供应)
+  - (?i)\b(US\s+CPI|unemployment\s+rate|treasury\s+yield|fed\s+funds\s+rate|nonfarm\s+payrolls?|US\s+GDP|M2\s+supply|USD\s+CNY|exchange\s+rate)\b
+  - (中国|美国|日本|德国|印度|世界).{0,6}(GDP|通胀|CPI|失业率|人口数据|人口统计|贸易额|贸易数据|进出口|经济增长)
+  - (GDP|通货膨胀|CPI|失业率|人口数据|经济增长率)
+  primary: fred
+  early_stop_min_results: 1
+  # 源保底分：汇率/官方宏观数据是「答案型」（见 stock_query 注）
+  score_floors:
+    fx_rate: {relevance: 0.9, authority: 0.85, freshness: 0.85}
+    worldbank: {relevance: 0.85, authority: 0.85}
+- desc: 化学/药学化合物检索
+  engines_combo:
+  - pubchem
+  - openalex
+  fallback: openalex
+  name: chem_search
+  parallel: false
+  patterns:
+  - match: '(化学式|分子式|摩尔质量|分子量|IUPAC|CAS号|化合物|药物分子|结构式|CAS\s*[- ]?\d)'
+    unless: '@commercial_market'
+  - match: '(?i)(chemical\s+formula|molecular\s+weight|iupac|cas\s+number|compound|\bdrug\b|molecule|smiles)'
+    unless: '@commercial_market'
+  primary: pubchem
+  early_stop_min_results: 1
+- desc: 生物物种检索
+  engines_combo:
+  - gbif
+  - iplant
+  - wikipedia
+  - obis
+  - worms
+  fallback: wikipedia
+  name: species_search
+  parallel: false
+  patterns:
+  - (物种|学名|生物分类|拉丁名|界门纲|科属种|动物志|植物志|濒危)
+  - (?i)(species|scientific\s+name|taxonomy|taxon|binomial|endangered\s+species)
+  primary: gbif
+- desc: RFC/互联网标准文档
+  engines_combo:
+  - rfc_editor
+  - anysearch
+  fallback: anysearch
+  name: rfc_search
+  parallel: false
+  patterns:
+  - (?i)\b(rfc\s*\d{2,5}|internet\s+standard|request\s+for\s+comments)\b
+  - (互联网标准|rfc\d{2,5}|请求意见稿)
+  primary: rfc_editor
+- desc: 蛋白质/基因组检索（UniProt + RCSB PDB）
+  engines_combo:
+  - uniprot
+  - rcsb_pdb
+  fallback: uniprot
+  name: protein_search
+  parallel: true
+  patterns:
+  # 2026-10-29（issue #34.1）：蛋白/基因/靶点词与「市场规模/集采/医保/销售额」同现时
+  # 是医药商业与行业研报问题，不应锁进 UniProt/PDB 生信库；统一引用 `@commercial_market`
+  # 声明式否决宏，生信点查（「PD-1 蛋白 结构域 序列」）不受影响。
+  - match: '(基因|蛋白|蛋白质|氨基酸序列|结构域|基因组|转录因子|受体蛋白|uniprot)'
+    unless: '@commercial_market'
+  - match: '(?i)\b(protein|gene|genome|amino\s+acid|sequence|uniprot|rcsb|pdb)\b'
+    unless: '@commercial_market'
+  - match: '(?i)\b(p53|tp53|brca1|brca2|egfr|her2|pdl1|pd-1|hemoglobin|insulin|p21)\b'
+    unless: '@commercial_market'
+  primary: uniprot
+- desc: 美国法律判例与联邦法规（CourtListener + Federal Register）
+  # 2026-09-16 接入 federal_register：补「美国行政法规原文」这块盲区。
+  # 原先 us_legal 只覆盖法院判例，而 rules / proposed rules / notices 属行政
+  # 法规体系，是另一类一手证据（搜「AI 监管新规」时判例源给不出法规原文）。
+  engines_combo:
+  - courtlistener
+  - federal_register
+  - anysearch
+  fallback: courtlistener
+  name: us_legal
+  parallel: false
+  patterns:
+  - (?i)(supreme\s+court|court\s+of\s+appeals|circuit\s+court|case\s+law|precedent|docket\s+number|courtlistener)
+  - (?i)\b(roe\s+v\.?\s*wade|marbury\s+v\.?\s*madison|brown\s+v\.?\s*board|miranda\s+v\.?\s*arizona)\b
+  - (美国判例|美国最高法院|判例法|联邦法院|美国法律)
+  - (?i)(federal\s+register|proposed\s+rule|final\s+rule|federal\s+regulation|\bCFR\b|\bFR\s+\d+)
+  - (美国联邦公报|联邦法规|行政法规|拟议规则|公开征求意见)
+  primary: courtlistener
+- desc: 地球科学/遥感数据（USGS 地震 + GDACS 多灾种 + NASA CMR/图像）
+  # combo_budget(fast)=2 只取前 2 位。GDACS 是多灾种预警（洪水/台风/野火/
+  # 地震）的答案源，usgs 只覆盖地震、nasa_cmr/images 只给数据集与图像，
+  # 全是窄模态。anysearch 作通用兜底必须在前 2 位，否则中文自然语言查询
+  # 被窄源吃满预算返回 0（实测 2026-09-13「地震 预警」走
+  # [usgs, nasa_images] 得 0 条）。
+  engines_combo:
+  - usgs
+  - gdacs
+  - anysearch
+  - nasa_cmr
+  - nasa_images
+  - soilgrids
+  fallback: usgs
+  name: earth_science
+  parallel: true
+  patterns:
+  - (地震|震级|余震|地质|遥感|卫星数据|震中)
+  - (?i)(earthquake|seismic|usgs|geology|remote\s+sensing|satellite\s+data)
+  primary: usgs
+- desc: 安全漏洞情报（NVD + OSV 开源漏洞 + CISA KEV 在野利用 + crt.sh 证书情报）
+  # 通用兜底源 anysearch 必须留在前 2 位：combo_budget(depth=fast)=2，
+  # 截断只按声明顺序取前 N 个。原先 [nvd, crt_sh, anysearch] 使两个
+  # 窄模态源吃满预算，中文自然语言查询（如「log4j 漏洞 影响」）两源
+  # 均返回 0（实测 2026-09-12），而 anysearch 有 10 条。
+  #
+  # 2026-09-16 接入 osv / cisa_kev，放在 anysearch 之后（位次 3、4）：
+  #   nvd      —— CVE 编号 + CVSS 严重度（官方口径）
+  #   osv      —— 按包查，聚合 GHSA/PyPA/Go/RustSec，给出**影响版本区间**
+  #   cisa_kev —— 官方确认「已被真实攻击利用」，是修复优先级最高的一档
+  # 三者互补构成完整判断链（严重度 → 影响范围 → 是否在野利用），彼此不重复。
+  # 位置放在兜底源之后是刻意的：它们在小预算下不参与通用路由，只在 deep/
+  # research 或用户显式点名时生效——避免用 1KB+ 的结构化事实挤掉中文召回。
+  engines_combo:
+  - nvd
+  - anysearch
+  - crt_sh
+  fallback: anysearch
+  name: security_search
+  parallel: false
+  patterns:
+  # 裸 CVE 此前不认：第一条要求写成完整的 CVE-2024-1234，于是「CVE 漏洞」
+  # 这种最自然的说法一个域都不命中，掉进通用兜底、nvd 选不上。
+  - (?i)\bCVE(-|\b)
+  # 裸「漏洞/vulnerability」是最自然的说法，此前只收「漏洞+公告/情报/扫描…」，
+  # 实测「示例包 漏洞」掉进通用兜底、「示例 python package
+  # vulnerability」被 code_search 的 package 抢走。
+  - (?i)(漏洞|vulnerabilit(y|ies)|security\s+(issue|flaw|bug))
+  - (?i)(安全漏洞|漏洞公告|漏洞情报|漏洞利用|漏洞评分|漏洞扫描|漏洞修复|CVSS|CVE|NVD|安全通告|zero.?day|零日漏洞|0day)
+  - (?i)(security (advisory|vulnerability|bulletin)|cisa kev)
+  - (?i)(在野利用|已被利用|\bkev\b|exploited in the wild)
+  - (?i)(依赖漏洞|组件漏洞|包漏洞|\bOSV\b|供应链攻击|软件成分分析|SBOM)
+  # 常见漏洞类型：用户往往直接说类型而不是「漏洞」二字
+  - (?i)(SQL\s*注入|命令注入|代码注入|反序列化|远程代码执行|\bRCE\b|权限提升|提权|越权访问|跨站脚本|\bXSS\b|\bCSRF\b|目录穿越|路径穿越)
+  primary: nvd
+- desc: 产品生命周期（endoflife.date）
+  engines_combo:
+  - endoflife
+  - anysearch
+  fallback: anysearch
+  name: lifecycle_search
+  parallel: false
+  patterns:
+  - (?i)(生命周期|停止维护|停止支持|停止更新|停更|end.of.life|\beol\b|何时停止|支持到)
+  - (?i)(lifecycle|still (supported|maintained)|security (fix|patch) until)
+  primary: endoflife
+- desc: 包依赖状态（deps.dev）
+  engines_combo:
+  - deps_dev
+  - anysearch
+  fallback: anysearch
+  name: package_intel
+  parallel: false
+  patterns:
+  - (?i)((npm|pypi|cargo|maven)\s+\S+\s+(最新版本|弃用|版本历史|发布时间))
+  - (?i)((最新版本|版本历史|弃用状态|是否弃用|deprecat).{0,16}(npm|pypi|cargo|maven|包))
+  - (?i)\bdeps\.dev\b
+  primary: deps_dev
+- desc: 双边商品贸易（UN Comtrade）
+  engines_combo:
+  - un_comtrade
+  - anysearch
+  fallback: anysearch
+  name: trade_stats
+  parallel: false
+  patterns:
+  - (?i)(进出口|贸易额|双边贸易|贸易数据|进口额|出口额|comtrade)
+  - (?i)(进口|出口|import|export).{0,12}\bHS?\s?\d{4}\b
+  # 海关商品编码是贸易统计字段，不是代码搜索；但裸「商品编码」也常指零售
+  # SKU，必须带海关/HS/关税语境才收，避免反向误伤。
+  - (?i)(HS\s*代码|HS\s*code|海关(商品)?编码|海关商品代码|(?:海关|HS|进出口|关税|贸易).{0,10}(商品编码|商品代码))
+  primary: un_comtrade
+
+- desc: 天文/空间天气/卫星（Kp 指数、太阳活动区、卫星目录与 TLE 轨道根数）
+  engines_combo:
+  - noaa_swpc
+  - satnogs
+  - tle_mirror
+  - nasa_images
+  - wikipedia
+  fallback: wikipedia
+  name: astro_space
+  primary: noaa_swpc
+  parallel: false
+  patterns:
+  - '(?i)(天文|天文学|astronomy|天体|asteroid|小行星|彗星|comet)'
+  - '(?i)(空间天气|space weather|太阳活动|solar flare|太阳黑子|sunspot|极光|aurora)'
+  - '(?i)(卫星|satellite|\bTLE\b|轨道根数|NORAD)'
+  - '(?i)(Kp\s*指数|地磁|geomagnetic|coronal mass ejection|日冕)'
+- desc: 电网/发电结构/碳强度（发电类型占比、电网碳强度、可再生占比）
+  engines_combo:
+  - energy_charts
+  - carbon_intensity
+  - anysearch
+  - electricity_maps
+  fallback: anysearch
+  name: energy_grid
+  primary: energy_charts
+  parallel: false
+  patterns:
+  - '(?i)(电网|发电结构|发电量|电力结构|power grid|electricity mix|generation mix)'
+  - '(?i)(碳强度|carbon intensity|碳排放强度|可再生|renewable)'
+  - '(?i)(现货电价|spot price|电价)'
+- desc: 交通实时（共享单车 GBFS 标准，当前覆盖 NYC Citi Bike；与 train 引擎互补）
+  engines_combo:
+  - gbfs_nyc
+  - train
+  - anysearch
+  - opensky
+  fallback: anysearch
+  name: transport_rt
+  primary: gbfs_nyc
+  parallel: false
+  patterns:
+  # 触发词必须**与主源的实际覆盖范围一致**。gbfs_nyc 是 NYC Citi Bike 的 GBFS
+  # 端点（查询词不参与过滤，命中即回纽约站点清单），而 train 只覆盖中国 12306。
+  # 此前这里还挂着一条全球通用的 `公交|地铁|metro…|班次|时刻表`，于是任一城市的
+  # 地铁/公交查询都被本域捕获、锁死整条组合，再串行跑一遍拿不到结果的纽约源
+  # ——2026-10-26 实测「上海 地铁 线路图」白等 gbfs_nyc 890ms，中位耗时是通用
+  # 检索域的 2.6 倍。通用交通信息查询交给通用检索域。
+  - '(?i)(纽约|NYC|new york|citi ?bike)[^，。;；]{0,16}(共享单车|单车|bike ?share|bikeshare|滑板车|scooter|GBFS|站点|station)'
+  - '(?i)(共享单车|单车|bike ?share|bikeshare|滑板车|scooter|GBFS|站点|station)[^，。;；]{0,16}(纽约|NYC|new york|citi ?bike)'
+- desc: 车辆厂商/车型本体（NHTSA vPIC 权威命名映射）
+  engines_combo:
+  - nhtsa_vpic
+  - anysearch
+  fallback: anysearch
+  name: vehicle_data
+  primary: nhtsa_vpic
+  parallel: false
+  patterns:
+  - '(?i)(车型|厂商|vehicle make|make and model|汽车厂商|\bVIN\b)'
+  - '(?i)(哪款车|什么车|车型库)'
+- desc: 日本法令检索（e-Gov 官方全文；与 flk_law/kor_law 构成东亚法条三源）
+  # 触发词必须带日本语境。此前第二条 pattern 写成
+  # `(日本法|e-Gov|法令検索|憲法|民法|刑法)`，其中裸的「民法」「刑法」
+  # 会把「刑法 判例 司法解释」这类**纯中文**查询吸进本域（实测
+  # test_p0_v25::test_legal_domain 由 legal 漂移到 japan_law）。
+  # 日文汉字词只在同现日本语境或日文假名时才成立，故加语境限定。
+  engines_combo:
+  - egov_law
+  - anysearch
+  fallback: anysearch
+  name: japan_law
+  primary: egov_law
+  parallel: false
+  patterns:
+  # 简繁字形：日文法律词用「憲法」，简体输入用「宪法」，两者都要收
+  # （实测漏收「憲法」会让「日本 憲法」掉进 chinese_general 用中文源打日文法令）。
+  - '(?i)(日本|日语|日語|和文).{0,10}(法令|法律|法条|民法|刑法|商法|宪法|憲法|条例|判例)'
+  - '(?i)(日本法|e-Gov|法令検索|法令データ|日本の法律)'
+  # 日文假名是强信号：含假名的法条查询一律归本域
+  - '(?i)[ぁ-んァ-ヶ].{0,10}(法令|法律|法条|民法|刑法|憲法|条例|判例)'
+  - '(?i)(日本|日语).{0,6}第\s*\d+\s*条'
+- desc: 韩国法令/判例检索（law.go.kr 官方全文；与 flk_law/egov_law 构成东亚法条三源）
+  # 触发词纪律同 japan_law：韩文汉字词（宪法/民法/刑法）不得裸用，否则会把
+  # 纯中文法条查询吸进本域。汉字词一律带韩国语境限定，谚文（한글）作独立强信号。
+  # 有此域之前 kor_law 只是「能 --engine 显式调用」，自动路由从未带上它。
+  engines_combo:
+  - kor_law
+  - anysearch
+  fallback: anysearch
+  name: kor_law
+  primary: kor_law
+  parallel: false
+  patterns:
+  # 国名/法名同时收简繁字形。注意「韩」与「韓」是两个不同字（不是异体映射），
+  # 必须都写进字符类——实测「韓国 憲法」因繁体写法漏配，掉进 chinese_general
+  # 用中文通用源去打韩国法令。同类：日本侧的「憲法/宪法」。
+  - '(?i)([韩韓][国國]|南[韩韓]|大[韩韓]|[韩韓][语語]|[韩韓]文).{0,10}(法令|法律|法条|民法|刑法|商法|宪法|憲法|条例|判例)'
+  - '(?i)(韩国法|law\.go\.kr|국가법령|대한민국\s*법)'
+  # 谚文是强信号：含韩文的法律查询一律归本域
+  - '(?i)[가-힣].{0,10}(법령|법률|조문|판례|헌법|민법|형법)'
+  - '(?i)(韩国|韩语|韩文).{0,6}第\s*\d+\s*条'
+- desc: 土壤/农业（ISRIC SoilGrids 土壤理化属性；当前上游降级，源已就位）
+  engines_combo:
+  - soilgrids
+  - usda
+  - openfoodfacts
+  - anysearch
+  fallback: anysearch
+  name: soil_agri
+  primary: soilgrids
+  parallel: false
+  patterns:
+  - '(?i)(土壤|soil|土质|clay content|土壤属性|土壤类型)'
+  - '(?i)(农业|作物|crop\s+(rotation|yield|farming|field|insurance)|耕地|农田)'
+- desc: 国家标准检索（std.samr + openstd 全文）
+  engines_combo:
+  - std_samr
+  - openstd
+  fallback: std_samr
+  name: standards
+  parallel: true
+  patterns:
+  - (?i)(国家标准|国标|标准号|标准全文|GB/?T?\s?\d{4,5}|GB\s?\d{4,5})
+  - (?i)(national standard|standard (number|search))
+  primary: std_samr
+
+- desc: 法律法规条文（flk 权威法条 + gov.cn 规章）
+  # 通用兜底源 anysearch 必须留在前 2 位（combo_budget=2，见 security_search 注）。
+  # flk_law 的模糊检索对「民法典 第 1062 条」这类带空格条文号返回 0，
+  # gov_regulations 同为 0；anysearch 有 10 条。查询侧的空格归一化见
+  # engines_builders_cn._build_flk_law_engine。
+  engines_combo:
+  - flk_law
+  - anysearch
+  - gov_regulations
+  - wenshu
+  - eu_opendata
+  - fr_opendata
+  - gov_policy
+  fallback: gov_regulations
+  name: law_text
+  parallel: true
+  patterns:
+  - (法条|法律条文|条文全文|法规全文|法规原文|法规检索)
+  - (第[一二三四五六七八九十百零\d]{1,7}条)
+  - (?i)(民法典|刑法|劳动法|行政处罚法|个人信息保护法|数据安全法).{0,10}(条文|全文|第)
+  primary: flk_law
+
+- desc: 艺术/博物馆藏品（Met Museum）
+  engines_combo:
+  - met_museum
+  - wikipedia
+  - artic
+  - cleveland
+  fallback: wikipedia
+  name: art_museum
+  parallel: true
+  patterns:
+  - (博物馆|藏品|美术馆|文物|艺术品|雕塑|名画|油画|画作|画家|谁画的)
+  # 「馆藏」在图书馆/电子书语境里不是博物馆意图。实测「图书馆 馆藏 电子全文」
+  # 被锁进 art_museum，Met Museum 源返回艺术史论文。
+  - match: '(?i)馆藏'
+    unless: '(?i)(图书馆|电子书|电子全文|书目|馆藏目录|馆藏查询|pdf|试读|ss\s*号)'
+  - (?i)(met museum|museum collection|art collection|painting|sculpture|van gogh|\bmonet\b|picasso|vermeer)
+  primary: met_museum
+
+- desc: 科研数据集检索（DataCite + Zenodo；排在 academic 前，数据集≠论文）
+  engines_combo:
+  - datacite
+  - zenodo
+  - anysearch
+  fallback: datacite
+  name: dataset_search
+  parallel: true
+  patterns:
+  - (?i)(数据集|科研数据|开放数据|数据仓库|数据下载|数据论文|数据共享)
+  - (?i)\b(dataset|datasets|datacite|zenodo|figshare|dryad|dataverse|open\s+data)\b
+  primary: datacite
+- desc: 财经资讯/研报/公告
+  engines_combo:
+  - em_miaoxiang
+  - cninfo
+  # wallstreetcn 排在 byted 之前：财经快讯是这一域的专源，byted 是通用搜索；
+  # auto 档 budget=3，排在 byted 之后会被挤到预算外（实测「财经」选不中它）。
+  - wallstreetcn
+  - byted
+  - eastmoney
+  - anysearch
+  fallback: eastmoney
+  name: financial_news
+  parallel: true
+  patterns:
+  - (?i)(研报|财报|公告|财经|宏观|央行政策|降准|降息|加息|CPI|GDP|PMI)
+  - (?i)(financial|earnings report|annual report|announcement)
+  primary: em_miaoxiang
+  # 源保底分：cninfo 是官方公告源（标题是「年报」而非网页，token 覆盖低）
+  score_floors:
+    cninfo: {relevance: 0.85, authority: 0.85}
+- desc: 航空气象（METAR 机场实时天气，按 ICAO 代码查询）
+  engines_combo:
+  - aviation_weather
+  fallback: aviation_weather
+  name: aviation_weather
+  parallel: false
+  patterns:
+  - (?i)(metar|taf|aviation\s*weather|airport\s*weather|aviationweather\.gov|航空气象|机场天气|机场气象|飞行气象|通航气象)
+- desc: 天气查询（和风天气 + 免 Key 天气引擎 + 中国天气网）
+  # weather_cn 前置于 weather：国内城市实况实测 0.46s（两步直连）vs weather
+  # 子进程双源 1.5-4.3s；串行阶梯下位次即墙钟，快而权威的源先交付，early-stop
+  # 命中后不再起慢源。weather 仍在本域（海外城市 wttr 主用）+ fallback 链可达。
+  engines_combo:
+  - qweather
+  - byted
+  - weather_cn
+  - weather
+  - open_meteo
+  fallback: qweather
+  name: weather_query
+  parallel: false
+  patterns:
+  # 「天气/温度」是气候议题的高频子串（气候变化、极端天气、全球变暖），
+  # 裸词命中会把议题句锁死进天气实况源（实测返回「当前 30°C」）。这里用
+  # 「除非」（unless）挂在**这一条触发词**上，而不是整个域：气候议题词只让
+  # 「天气/温度」这类裸词失效，不影响本域其它触发词。也不用收窄词表——收窄
+  # （只留「天气预报」）会丢掉最自然的「北京天气」，「未来一周」这类预报词
+  # 永远列不全（2026-09-19 实测，让位表方案就是这样把「上海天气 未来一周」
+  # 误让位的）。
+  - match: '(?i)(天气|气温|温度|预报|下雨|降水|多少度|weather|forecast)'
+    unless: '(?i)(气候变化|极端天气|全球变暖|天气趋势|天气研究|天气影响|天气对)'
+  # 日韩天气触发词（修复「東京の天気」「서울 날씨」漏召）
+  - (?i)(天気|気温|予報|何度)
+  # 裸「雨/雪」在中文里大量作为构词成分出现（雪原、雪松、电动车…），
+  # 不是天气意图。2026-10-23 回放实测：「雪原 开源 投研 搜索工具」被判进
+  # weather_query，天气源返回「雪原…当前 14°C 晴」。改为只收明确的天气说法；
+  # 「明天会下雪吗」仍命中「下雪」，「雪景 壁纸」仍由 image_search 接。
+  - match: '(?i)(下雨|下雪|降雨|降雪|雨夹雪|暴雨|大雨|小雨|中雨|大雪|小雪|中雪|阵雨|雷阵雨|雨量|雪量|雨天|雪天|有雨|有雪)'
+    unless: '(?i)(图片|壁纸|照片|图库|素材|插画|头像|背景图|桌面|png|jpg|海报|摄影|写真|剧照|表情|雪花|雪景|雨景|wallpaper|photo|image|picture|illustration|poster)'
+  - (?i)(날씨|기온|온도|예보|몇\s*도)
+  early_stop_min_results: 1
+  primary: qweather
+- desc: 垂直结构化模态卡（统一语义识别：火车票/油价/贵金属/万年历/星座/手机/汽车/挂号/薪资等）
+  engines_combo:
+  - bocha_ai
+  - bocha
+  - train
+  fallback: bocha_ai
+  name: modal_card
+  parallel: false
+  patterns:
+  - (?i)(火车票|高铁|(?<!电)动车|车次|火车时刻|高铁票价|高铁时刻)
+  - (?i)(油价|今日油价|加油价格|成品油|柴油价格|汽油价格)
+  - (?i)(金价|银价|黄金价格|铂金|钯金|贵金属行情|今日金价|今日银价)
+  - (?i)(黄历|万年历|宜忌|农历查询|老黄历|吉日|黄道吉日)
+  - (?i)(今日运势|星座运势|生肖运程|属相运势|运势查询|每日运势)
+  - (?i)(手机参数|手机配置|手机对比|手机报价|新款手机|手机型号)
+  - (?i)(汽车报价|车型价格|落地价|汽车行情|新车价格|汽车参数)
+  - (?i)(挂号|医院查询|医院预约|看病|急诊|医生出诊|门诊时间|三甲医院)
+  - (?i)(薪资|工资|薪酬|薪水|月薪|年薪|日薪|时薪|\bsalary\b|\bwage\b|\bpay\b|income level|compensation package)
+  - (?i)(多少钱一个月|收入水平|行业薪资|平均工资|median salary|average pay|薪资水平|薪资范围|薪资行情)
+  primary: bocha_ai
+- desc: 财经快讯（金十数据）
+  engines_combo:
+  - jin10
+  - cls_telegraph
+  fallback: cls_telegraph
+  name: jin10_flash
+  parallel: false
+  patterns:
+  - (?i)(金十|jin10|财经快讯|市场快讯|7x24快讯)
+  primary: jin10
+- desc: 知乎热榜（官方 hot_list，日配额约 100 次）
+  engines_combo:
+  - zhihu_hot
+  - zhihu
+  fallback: zhihu
+  name: zhihu_hot_list
+  parallel: false
+  patterns:
+  - (?i)(知乎热榜|知乎热搜|知乎热点|知乎今日热|zhihu\s*hot|zhihu\s*trending|zhihu\s*hotlist)
+  primary: zhihu_hot
+- desc: 全网热搜/热榜
+  engines_combo:
+  - baidu_hot
+  - toutiao_hot
+  - bilibili_hot
+  - weibo_hot
+  - douyin_hot
+  - ths_hot
+  - zhihu_hot
+  - zhihu_hot_app
+  fallback: baidu_hot
+  name: hot_trending
+  parallel: true
+  patterns:
+  - (?i)(热搜|热榜|热搜榜|实时热搜|今日热搜|今天热搜|微博热搜|百度热搜|B站热搜|bilibili热搜|头条热榜|抖音热榜|热门话题|trending now|hot search|top trends)
+  primary: baidu_hot
+- desc: 专利搜索（技术尽调/竞品分析/IP 资产）
+  engines_combo:
+  - google_patents
+  - semantic_scholar
+  - local_arxiv
+  fallback: google_patents
+  name: patent_search
+  parallel: false
+  patterns:
+  - (?i)(专利|patent|发明|实用新型|外观设计|权利要求|IPC分类|技术方案|优先权)
+  - (?i)\b(patents?|invention|prior\s*art|claims|assignee|filed\s+by|patents?\s+specification)\b
+  - (?i)(特許|意匠|実用新案|출원|특허)
+  primary: google_patents
+- desc: 加密货币/币种查询
+  engines_combo:
+  - coingecko
+  - defillama
+  - anysearch
+  fallback: anysearch
+  name: crypto_search
+  parallel: false
+  patterns:
+  - (?i)(比特币|以太坊|莱特币|狗狗币|加密货币|虚拟货币|数字货币|币价|币种|山寨币|空气币|代币|区块链|挖矿|钱包地址|token 经济|稳定币)
+  - (?i)\b(bitcoin|ethereum|btc|eth|crypto|altcoin|defi|nft|blockchain|coin)\b
+  - (?i)(\btvl\b|总锁仓|锁仓量|链上资金|协议收入|defillama)
+  primary: coingecko
+- desc: 包管理器/语言包查询（PyPI/npm/crates/Docker）
+  engines_combo:
+  - pypi
+  - npm
+  - crates
+  - docker_hub
+  - github
+  fallback: pypi
+  name: package_search
+  parallel: true
+  patterns:
+  - (?i)(crates\.io|cargo 包|rust 包|rust 库|crate 库|rust crate|rust 依赖|rust 生态|rust.*\bcrate|好用的 crate)
+  - (?i)\b(crates\.io|crates|crate|cargo\s+package|serde)\b
+  - (?i)(pypi|pip install|python 包|python package|python 库|python lib|npm 包|npm package|node 包|yarn add|pnpm add|docker.?hub|docker
+    image|docker 镜像)
+  - (?i)\b(pip|pypi|npm|npx|yarn|pnpm|docker\s+pull|dockerfile)\b
+  # 点查域意图豁免词：长主题句（去重 token ≥5）下必须命中其一，否则让位。
+  # 语义见 route_domains 模块 docstring（intent_required）。
+  # 英文备选吃 \b；中文备选必须在 \b 外——CJK 字符全是 \w，「npm安装报错」
+  # 这类无空格连写永远撞不上词边界（2026-09-06 审查实锤）。
+  intent_required: '(?i)\b(install|add|uninstall|download)\b|安装|下载|替代包|包名'
+  primary: pypi
+- desc: Web 开发文档（MDN）
+  engines_combo:
+  - mdn
+  - stackoverflow
+  fallback: mdn
+  name: web_docs
+  parallel: false
+  patterns:
+  - (?i)(mdn|mozilla developer|web api|dom api|css 属性|html 元素|javascript api|js api|fetch api|web docs)
+  - (?i)(developer\.mozilla|site:developer\.mozilla)
+  primary: mdn
+- desc: ML 模型/数据集（Hugging Face）
+  engines_combo:
+  - huggingface
+  - github
+  fallback: huggingface
+  name: ml_models
+  parallel: false
+  patterns:
+  - (?i)(hugging\s*face|huggingface|hf\.co|hf model|预训练模型|开源模型|llm 模型|embedding 模型|数据集 dataset)
+  - (?i)\b(bert|llama|mistral|whisper|stable.?diffusion|safetensors)\b.*\b(model|checkpoint|权重)\b
+  - (?i)(模型下载|模型检索|模型库|diffusion model|text.to.image model)
+  primary: huggingface
+- desc: AI 模型信息搜索（价格/上下文/能力/多模态，models.dev）
+  # 通用兜底源 anysearch 必须留在前 2 位（combo_budget=2，见 security_search 注）。
+  # models_dev/huggingface 均为目录型窄源，中文问法（「开源 大模型 排行」）
+  # 两源皆 0；anysearch 10 条。
+  engines_combo:
+  - models_dev
+  - anysearch
+  - huggingface
+  fallback: anysearch
+  name: ai_model
+  parallel: false
+  patterns:
+  - (?i)\b(LLM|GPT|Claude|Gemini|GLM|Llama|Mistral|DeepSeek|Qwen|Grok)\b
+  # 2026-10-25 补 unless：综述/论文语境让位给 tech_deep（openalex/arxiv）——
+  # 实测「大模型 长上下文 综述」被本域 models_dev 抢走，模型目录答不了综述。
+  - match: '(?i)(模型|model).{0,24}(价格|pricing|多少钱|上下文|context|token|支持视觉|vision|能力|对比|免费|开源)'
+    unless: '(?i)(综述|survey|论文|文献|研究进展|预印本|state\s+of\s+the\s+art|SOTA)'
+  - (?i)(API price|pricing|context window|token limit|vision model|tool call)
+  # 点查域意图豁免词（语义见 route_domains.intent_required）
+  # 扩展（2026-10-06）：意图门 token 门槛降到 4 后，4 token 的真点查
+  # （「claude opus 4.5 模型」「claude api 定价」）需要意图词兜底不被误伤；
+  # 学用类查询由 _DIFFUSE_SIGNAL_RE 的教程/文档/指南等词拦回，不受影响。
+  intent_required: '(?i)(价格|定价|报价|pricing|多少钱|上下文|context window|token limit|vision|多模态|免费|开源|模型|model|参数|规格|版本|订阅|\bapi\b)'
+  primary: models_dev
+- desc: 中文技术社区文章（掘金 + V2EX + 少数派 + CSDN）
+  engines_combo:
+  - juejin
+  - v2ex
+  - sspai
+  - csdn
+  - devto
+  fallback: juejin
+  name: cn_tech_community
+  parallel: true
+  patterns:
+  - (?i)(掘金|juejin|稀土掘金|技术博客|前端文章|后端文章|dev\.to|devto)
+  - (?i)(写得不错的技术文|技术分享文章)
+  primary: juejin
+- desc: 法律法规（法条/判例/法规，含 flk 权威文本）
+  engines_combo:
+  - anysearch
+  - byted
+  - flk_law
+  - gov_regulations
+  - wenshu
+  fallback: byted
+  name: legal
+  parallel: true
+  patterns:
+  # 「裁判文书/判决书/裁定书」让位给 wenshu_query（2026-10-22）：本域 patterns 含
+  # 「裁判文书」，且本域排在 wenshu_query 之前（857 vs 867 行）——实测
+  # 「裁判文书 判决书」落本域用 anysearch/byted 搜，而 wenshu 才是裁判文书权威源。
+  - match: '(?i)(刑法|民法|司法解释|判例|法规|裁判文书|案由|案号|法院判决)'
+    unless: '(?i)(裁判文书|判决书|裁定书|wenshu|court\.gov)'
+  # 2026-10-25 补：民事实务类（劳动/借贷/婚姻家事/侵权赔偿）——实测
+  # 「劳动合同解除 赔偿」「民间借贷 利率 司法保护上限」落 chinese_general，
+  # 而 flk_law/anysearch 能交付法条与实务口径。unless 锁求职（岗位/薪资）
+  # 与模板下载形态。
+  - match: '(?i)(劳动合同|工伤|民间借贷|借贷纠纷|借贷利率|婚姻|离婚|继承|遗产|侵权责任|交通肇事|仲裁申请|赔偿金|经济补偿|竞业限制)'
+    unless: '(?i)(岗位|招聘|薪资|待遇|面试|简历|模板|范文|下载)'
+  primary: anysearch
+- desc: 裁判文书检索
+  engines_combo:
+  - wenshu
+  - anysearch
+  fallback: anysearch
+  name: wenshu_query
+  parallel: false
+  patterns:
+  - (?i)(裁判文书|判决书|裁定书|wenshu|court\.gov)
+  primary: wenshu
+- desc: 公共卫生事件/疫情暴发（WHO 官方通报与全球卫生指标）
+  engines_combo:
+  - who_don
+  - who_gho
+  - anysearch
+  fallback: anysearch
+  name: outbreak_health
+  primary: who_don
+  parallel: false
+  patterns:
+  - '(?i)(疫情|暴发|流行病|传染病|outbreak|epidemic|pandemic)'
+  - '(?i)(霍乱|cholera|疟疾|malaria|流感|influenza|登革热|dengue|埃博拉|ebola|猴痘|mpox|新冠|covid)'
+  - '(?i)(WHO|世界卫生组织).{0,12}(通报|疫情|卫生|指标|统计)'
+  - '(?i)(公共卫生|卫生指标|疾病负担|发病率|死亡率|卫生统计)'
+- desc: 医学/临床试验/药品标签
+  engines_combo:
+  - clinicaltrials
+  - anysearch
+  - openfda
+  - local_pubmed
+  - wikipedia
+  - who_don
+  - who_gho
+  fallback: clinicaltrials
+  name: medical
+  parallel: true
+  patterns:
+  - (?i)(临床试验|clinical trial|nct\d+|clinicaltrials\.gov|openfda|fda 药品|药品说明书|药物标签|drug label|适应症|不良反应)
+  - match: '(?i)(medicine|pharmaceutical|dosage|contraindication|药物|药品|处方药|\botc\b)'
+    unless: '@commercial_market'
+  - match: '(?i)(症状|用药|适应症|临床|临床指南|诊疗指南|医学指南|用药指南|治疗指南|副作用|禁忌|诊断|治疗|病因)'
+    unless: '@commercial_market'
+  # 2026-10-25 补：药品说明书/用法用量类——实测「某药 说明书 用法用量」被
+  # code_search 的「用法」子串抢走（GitHub/MDN 答不了药）。unless 锁软件/
+  # 硬件语境的说明书。code_search 同日加了对应药品语境 unless，两处成对。
+  - match: '(?i)(说明书|用法用量|服用剂量|一次吃多少|一天几次)'
+    unless: '(?i)(软件|硬件|固件|安装|接口|\bAPI\b|\bAPP\b|app|产品说明)'
+  - '(?i)(WHO|世界卫生组织).{0,12}(通报|疫情|卫生|指标|统计)'
+  - '(?i)(公共卫生|卫生指标|疾病负担|死亡率|发病率|卫生统计)'
+  primary: clinicaltrials
+- desc: 游戏商店（Steam）
+  engines_combo:
+  - steam
+  - anysearch
+  fallback: anysearch
+  name: game_search
+  parallel: false
+  patterns:
+  - (?i)(steam|steam 游戏|steam 商店|3a 游戏| indies? 游戏|好玩的游戏|游戏推荐|metacritic)
+  - (?i)\b(steam\s+game|pc\s+game|steamdb)\b
+  primary: steam
+- desc: 预测市场（Polymarket，叙事源非事实真值）
+  engines_combo:
+  - polymarket
+  - anysearch
+  fallback: anysearch
+  name: prediction_market
+  parallel: false
+  patterns:
+  - (?i)(polymarket|预测市场|prediction market|博彩盘口|事件合约|谁会当选|会不会发生)
+  primary: polymarket
+- desc: 互联网档案馆 / 历史网页
+  engines_combo:
+  - archive_org
+  - wayback_cdx
+  - wikipedia
+  fallback: archive_org
+  name: web_archive
+  parallel: false
+  patterns:
+  - (?i)(internet archive|archive\.org|wayback|网页快照|历史网页|数字图书馆 archive)
+  primary: archive_org
+- desc: 中文百科（百度百科 + 中文维基）
+  engines_combo:
+  - baidu_baike
+  - zh_wikipedia
+  - wikidata
+  - europeana
+  fallback: baidu_baike
+  name: cn_encyclopedia
+  parallel: true
+  patterns:
+  - (?i)(百度百科|baike\.baidu|百科词条|查百科|词条解释)
+  - (?i)(是什么(?!梗)|什么是|简介|定义一下).{0,8}$
+  primary: baidu_baike
+- desc: 词典查询（英文 dictionaryapi + 中文汉典 + wikipedia）
+  engines_combo:
+  - free_dictionary
+  - wikipedia
+  - zdic
+  - tatoeba
+  fallback: wikipedia
+  name: dictionary_search
+  parallel: false
+  patterns:
+  - (?i)(词典|字典|英英|英汉词典|英文单词|单词.*意思|英文.*意思|怎么读|咋读|读音|查词|define|definition|dictionary|meaning of|the word)
+  - (?i)\b[a-z]{3,}\b\s*什么意思|什么意思\s*\b[a-z]{3,}\b|[a-zA-Z]{3,}.*(意思是什么|的意思)
+  primary: free_dictionary
+- desc: 动漫/二次元（Bangumi 条目元数据 + 萌娘百科）
+  engines_combo:
+  - moegirl
+  - bangumi
+  - zh_wikipedia
+  - jikan
+  fallback: moegirl
+  name: anime_encyclopedia
+  parallel: false
+  patterns:
+  - (?i)(萌娘百科|二次元|ACG|动漫|番剧|新番|番组|声优|手办|同人|轻小说|漫画|日本动画|新番动画|动画番剧|动画推荐|看动画|galgame|vtuber|虚拟主播|东方project|(?-i:\bFate\b))
+  # 「型月」是 Type-Moon 专名，但在无空格中文里是「大模型月报」的子串：
+  # 实测「AI大模型月报 2026年8月」被锁进 anime_encyclopedia，萌娘百科返回
+  # 一款 2009 年的太空战略游戏。单独的型月查询仍保留。
+  - match: '(?i)型月'
+    unless: '(?i)(大模型|模型月报)'
+  primary: moegirl
+- desc: 书籍/图书搜索（微信读书 + 豆瓣读书 + Open Library + Gutenberg）
+  engines_combo:
+  - weread
+  - douban_book
+  - open_library
+  - gutenberg
+  - anysearch
+  - k10plus
+  - dnb
+  - ndl
+  - local_goodreads
+  fallback: anysearch
+  name: book_search
+  parallel: true
+  no_early_stop: true
+  patterns:
+  - (?i)(小说|书籍|图书|书单|好书|荐书|书荒|名著|畅销书|电子书|看书|出版社|ISBN|小说推荐|科幻小说|推理小说)
+  - (?i)\b(book|isbn|ebook|bestseller)\b
+  primary: weread
+  # 源保底分：书目结果是「答案型」，书名对查询词的 token 覆盖率天然低
+  # （「三体全集」vs「科幻小说推荐」），不保底会被列表页碾压
+  score_floors:
+    weread: {relevance: 0.6}
+    douban_book: {relevance: 0.6}
+    open_library: {relevance: 0.6}
+- desc: 影视/电影/剧集（IMDb 主 + 豆瓣中文视角，先于音乐媒体域，避免电影误走 iTunes 音乐）
+  engines_combo:
+  - imdb
+  - douban_movie
+  - itunes
+  - wikipedia
+  - wikidata
+  - tvmaze
+  - local_imdb
+  fallback: imdb
+  name: film_search
+  parallel: true
+  patterns:
+  # 中文影视强信号；「主演/导演/编剧」覆盖 LoHo 类事实问
+  - (?i)(电影|电视剧|纪录片|影视|大片|影评|影片|院线|票房|奥斯卡|金像奖|金马奖|戛纳|威尼斯电影节|剧集|连续剧|网剧|美剧|韩剧|日剧|英剧)
+  - (?i)(导演|主演|演员|编剧|制片|出品|上映|首映|IMDb|imdb|豆瓣电影|影帝|影后|最佳影片)
+  - (?i)\b(movie|film|tv\s*show|tv\s*series|cinema|oscar|emmy|director|screenwriter|box\s*office|netflix|hbo)\b
+  - (?i)\b(starring|directed\s+by|written\s+by|released\s+in\s+\d{4})\b
+  # 日韩影视触发词（修复日韩电影查询漏召；纯题材词「アニメ/애니메이션」
+  # 不在此列——动漫推荐类查询 imdb 无召回，交由 general 多语回退）
+  - (?i)(映画|ドラマ|主演|監督|脚本|上映|配給|アカデミー|スタジオジブリ)
+  - (?i)(영화|감독|주연|출연|개봉|드라마|수상|칸|아카데미|시사회)
+  primary: imdb
+- desc: 体育赛事/球员/球队（先于媒体域；修复 MVP 误匹配 MV）
+  # combo_budget(fast)=2 只取前 2 位。thesportsdb 偏球队/球员元数据，
+  # 对「F1 积分榜」「德甲赛程比分」这类赛程/积分查询是窄源（实测
+  # 2026-09-13「F1 积分榜」走 [thesportsdb] 得 0 条）。赛车（jolpica/
+  # openf1）与赛程比分（openligadb）须能与主源同场竞技，且补通用兜底。
+  engines_combo:
+  - thesportsdb
+  - jolpica
+  - anysearch
+  - openf1
+  - openligadb
+  - wikipedia
+  - wikidata
+  - zh_wikipedia
+  fallback: thesportsdb
+  name: sports_search
+  parallel: true
+  patterns:
+  # 拉丁缩写必须带字母数字边界（lookaround 而非 \b——CJK 与拉丁之间
+  # 无词边界，\b 会误伤「看NBA视频」）：yuanbao 含子串 nba、nbalive
+  # 含 nba，裸 alternation 会把通用中文查询抢进体育域（实测 2026-10-02
+  # 「腾讯元宝 yuanbao.com …」→ sports_search，4 个慢体育源 6.4s 且
+  # 结果无关）。CJK 触发词不受影响，另补「亚运会」词条（此前漏配，
+  # 「杭州亚运会场馆」落不进体育域）。
+  - (?i:(?<![a-z0-9])(NBA|CBA|WNBA|NFL|NHL|MLB|MLS)(?![a-z0-9]))|(?i:(英超|西甲|德甲|意甲|法甲|中超|欧冠|亚冠|世界杯|欧洲杯|美洲杯|奥运会|残奥会|世锦赛|大奖赛|亚运会))
+  - (?i)(足球|篮球|网球|排球|乒乓球|羽毛球|棒球|橄榄球|高尔夫|(?<![a-z0-9])F1(?![a-z0-9])|一级方程式|马拉松|田径|游泳|拳击|(?<![a-z0-9])UFC(?![a-z0-9])|电竞战队)
+  - (?i)(决赛|半决赛|季后赛|总冠军|MVP|得分王|金靴|金球奖|转会|俱乐部|联赛|进球|助攻|夺冠|卫冕|球员|守门员|前锋|后卫)
+  # 中英球队/效力语境（修复「库里 球队」「LeBron James team」「Ronaldo club」漏召）
+  - (?i)(球队|球星|球会|球衣|队名|队史|效力于|效力|主教练|得分手)
+  - (?i)\b(team|club|coach|roster|squad|jersey|striker|goalkeeper|midfielder|defender)\b
+  - (?i)\b(world\s*cup|olympics?|championship|finals?|playoffs?|league|fixture|matchday|transfer|hat-?trick)\b
+  - (?i)\b(soccer|football|basketball|tennis|baseball|cricket|rugby|golf|formula\s*1|formula\s*one)\b
+  # 日韩体育触发词（修复「メッシ クラブ」「손흥민 팀」漏召）
+  - (?i)(サッカー|野球|バスケ|テニス|サッカー選手|リーグ|ワールドカップ|オリンピック|クラブ|チーム|監督|選手)
+  - (?i)(축구|야구|농구|테니스|월드컵|올림픽|리그|클럽|팀|감독|선수)
+  primary: thesportsdb
+- desc: 地理/地点/地标（OSM + 百科，先于中文 catch-all）
+  engines_combo:
+  - local_openstreetmap
+  - wikipedia
+  - wikidata
+  - zh_wikipedia
+  fallback: local_openstreetmap
+  name: geo_places
+  parallel: true
+  patterns:
+  # 「在哪里」在软件语境里是最常见的疑问句开头（在哪里改配置/在哪里看日志），
+  # 裸命中会把排障句锁死进地理源（实测「在哪里 查看 报错 日志」拿到
+  # OpenStreetMap + 维基）。「除非」（unless）只挂在这条方位词触发词上，软件
+  # 语境词让方位词失效，地理查询不受影响（让位表方案会连「埃菲尔铁塔 在哪里」
+  # 一起让位，见 route_domains 注释）。
+  # 「位置」同理（2026-09-21 实测「日志 文件 位置」「图片 位置 居中 CSS」
+  # 「元素 位置 偏移」全被锁进地理源）：中日共用的高频词，软件语境下指的不是
+  # 地理方位，因此与方位词表共用同一条否决规则。
+  #
+  # 为什么否决必须挂在触发词上、不能挂在整个域上：本域还有「行政区划/流经/
+  # 注入」这类触发词，而「行政区划代码」是货真价实的地理查询——域级否决会
+  # 因为它含「代码」而把整域毙掉（2026-09-21 快照实测，3709 条查询里 3 条
+  # 因此漂移）。否决的作用域必须与被否决的触发词一样窄。
+  # 「总部/母公司/子公司/注册地/办公地」等企业语境词让方位词失效（2026-10-22）：
+  # 「华为 总部在哪」此前命中本域，用 OSM+维基只拿到广汽/新凯来/五粮液等无关结果
+  # （企业总部不是地理问题，实体库无中国民企数据，与 org_entity 2026-10-14 的
+  # 尽调词排除同因）。让位后落到 entity_search（其 patterns 含「总部在哪」）。
+  - match: '(?i)(在哪里|在哪儿|在哪|位于|坐落|位置|坐标|经纬度|海拔|发源地|入海口|交汇|毗邻|接壤|边境|首都|省会|直辖市|地标|名胜|景点)'
+    unless: '(?i)(报错|错误|日志|失败|异常|配置|设置|安装|修改|代码|接口|参数|文档|教程|图片|元素|居中|对齐|偏移|样式|布局|按钮|窗口|表格|控件|调整|总部|母公司|子公司|注册地|办公地)'
+  - match: '(?i)(山脉|河流|湖泊|海洋|岛屿|半岛|沙漠|高原|盆地|峡谷|海峡|运河|瀑布|火山|冰川|赤道|经线|纬线|时区)'
+    # 「火山引擎」是云产品，不是火山地貌。2026-10-23 回放实测：
+    # 「某云产品 官方 指南 火山引擎」被锁进 geo_places，主源
+    # local_openstreetmap 对产品名答非所问。
+    unless: '(?i)(火山(引擎|云|翻译|方舟)|volcengine|volcano\s+engine)'
+  # 水系/行政区划事实（修复「黄河 流经省份」漏召）
+  - (?i)(流经|途经|贯穿|横跨|流域|水系|汇入|注入|源头|入海|几省|省份|省区|行政区划|发源于)
+  - (?i)(地理|地图|方位|东南西北|几公里|多远|距离.*多远|openstreetmap|nominatim|geonames)
+  - (?i)\b(where\s+is|located\s+in|latitude|longitude|elevation|coordinates?|border(s|ing)?|tributary)\b
+  - (?i)\b(flows?\s+through|drainage|basin|source\s+of|passes\s+through)\b
+  # 自然地貌词（mountain/river/lake…）加**图片让位表**：这些词在中英文里
+  # 同时是图片检索的高频词（`snow mountain wallpaper`、`lake photo`），
+  # 而本域排在 image_search 之前，会把图片需求截走——实测
+  # `snow mountain wallpaper` 落在 geo_places，6 条结果全无图（返回的是
+  # OSM/百科的地名条目）。与上面「位置/坐标」那条同法处理：出现图片语境
+  # 就让位。不含图片词时照旧按地理处理（`mountains in nepal` 不受影响）。
+  - match: '(?i)\b(mountain|river|lake|ocean|island|peninsula|desert|plateau|canyon|strait|volcano|glacier|timezone)\b'
+    unless: '(?i)(wallpaper|photo|image|picture|illustration|poster|壁纸|照片|图片|图库|素材|插画|头像|背景图|摄影|剧照|雨景|雪景|夜景|风景照)'
+  # 日韩地理触发词（修复「エッフェル塔 どこ」「에펠탑 어디」漏召）。
+  # **刻意不收单字触发词**（山|川|湖|島|塔、산|강|섬）：CJK 单字是最常见的
+  # 构词成分，裸子串匹配实测把「川菜 做法」「塔罗牌 入门教程」「한국 반도체
+  # 산업」「강아지 사료 추천」「중국 산업 정책」「부산 맛집」全锁进地理源
+  # （2026-09-21 实测 18 例里 8 例误判，而这些查询的 engines_combo 主源是
+  # Nominatim，qps=1）。与 2026-09-19 处理 ASCII 子串事故（hn/monet/TLE/VIN）
+  # 同一条纪律：宁可漏召裸山名（한라산/富士山 单说时走通用源），也不让常见词
+  # 劫持整条路由。补上无歧义的「地図/지도」（单字触发词最常见的替代表达）。
+  - (?i)(どこ|どこにある|標高|首都|半島|砂漠|高原|国境|観光地|緯度|経度|地図)
+  # 반도(半岛)/국경(国境) 也要挡构词成分：반도 ⊂ 반도체（半导体）、
+  # 국경 ⊂ 국경일（国庆日）。与单字触发词同一类事故，只是短了两拍。
+  - (?i)(어디|위치|수도|호수|반도(?!체)|사막|고원|국경(?!일)|타워|관광지|위도|경도|지도)
+  primary: local_openstreetmap
+- desc: 政府/组织/公司实体（百科+维基数据，覆盖 LoHo Politics/Business）
+  engines_combo:
+  - wikidata
+  - wikipedia
+  - baidu_baike
+  - zh_wikipedia
+  - ror
+  - gleif
+  fallback: wikidata
+  name: org_entity
+  parallel: true
+  patterns:
+  # 政府/国际组织
+  - (?i)(国务院|中共中央|全国人大|政协|外交部|财政部|发改委|央行|人民银行|最高法院|最高检|省政府|市政府|区政府|县委|市委)
+  - (?i)(联合国|安理会|世贸组织|WTO|UNESCO|IMF|世界银行|欧盟|北约|NATO|东盟|上合组织|G20|G7|非盟|阿盟)
+  # WHO 必须区分大小写：`(?i)` 下 `who` 会命中英语里最常见的疑问句开头
+  # （「who is the CEO of OpenAI」「who wrote the linux kernel」），把整个
+  # 疑问句锁死进机构域。机构缩写本就是大写专名，没有需要忽略大小写的理由。
+  - '\bWHO\b'
+  - (?i)(白宫|五角大楼|国会山|克里姆林宫|唐宁街|青瓦台|首相府|总统府|议会|参议院|众议院|内阁|部委|政府机关)
+  - (?i)\b(ministry|department\s+of|state\s+council|white\s+house|parliament|congress|senate|cabinet|government\s+of)\b
+  - (?i)\b(united\s+nations|world\s+bank|european\s+union|nato|unesco|imf)\b
+  # 知名机构缩写（与 founding/HQ 等事实问搭配；单独缩写也可进 org）
+  - (?i)\b(NASA|ESA|CERN|FBI|CIA|FDA|CDC|NSA|EPA|OECD|OPEC|ASEAN)\b
+  # 公司/组织实体 + 创办/成立年份（修复「创办年份」「founding year」漏召）
+  # 2026-10-14 +股东尽调词：求职查询（岗位/招聘/薪资）与尽调查询（股东/持股/
+  # 实控人/融资/股权）都不应命中本域——前者是招聘文案，后者 wikidata 无中国
+  # 民企股东数据（实测 1.8s 只拿到两字「公司」）。
+  # 2026-10-25 再补让位词：注销/吊销/经营异常/行政处罚/开票/税号（尽调风险与
+  # 开票类）与 担任法定代表人/名下公司（人查公司反向）——这些形态此前落本域
+  # wikidata 组合，对中文企业同样全废（合成名实测四类全误投，wikidata 7 天
+  # 空结果率 82%），company_search 的元宝才是中文交付源。
+  - match: '(?i)(股份有限公司|有限公司|集团|控股|总部|成立于|创立于|创办于|创始人|CEO|董事长|市值|子公司|母公司)'
+    unless: '(?i)(岗位|职位|招聘|薪资|待遇|面试|简历|JD|工作内容|任职要求|岗位要求|股东|持股|实控人|融资|股权|注册资本|工商登记|统一社会信用代码|社会信用代码|信用代码|法定代表人|经营范围|注册号|企业信息|工商信息|注销|吊销|经营异常|行政处罚|开票|税号|担任法定代表人|名下公司)'
+  - (?i)(创办年份|成立年份|创立年份|建校年份|成立时间|创办时间|创立时间|建校时间|何时成立|何时创办|何时创立)
+  - (?i)(大学|学院|研究所|科学院|研究院).{0,12}(创办|成立|创立|建校)
+  - (?i)\b([A-Z][A-Za-z0-9&.\- ]{1,40}\s+(Inc\.?|LLC|Ltd\.?|Corp\.?|Co\.|GmbH|S\.A\.|PLC))\b
+  - (?i)\b(headquarters|founded\s+in|founded\s+by|founding\s+year|year\s+founded|established\s+in|subsidiary|parent\s+company|NGO|nonprofit|foundation)\b
+  - (?i)\b(when\s+was\b.{0,40}\bfounded|when\s+founded)\b
+  - match: '(?i)(非政府组织|非营利|基金会|商会|协会|联合会|红十字|慈善组织|职能|职责|组织机构)'
+    unless: '(?i)(岗位|职位|招聘|薪资|待遇|面试|简历|JD|工作内容|任职要求|岗位要求|股东|持股|实控人|融资|股权|注册资本|工商登记)'
+  # 科研机构标识（ROR）：combo 里的 ror 是研究机构权威标识源，但原 pattern
+  # 全在讲政府/公司实体，没有任何一条能把「研究机构 标识」这类查询送进本域
+  # ——ror 因此只有 --engine 显式可达（实测 2026-09-13）。补的这条**必须带
+  # 标识语境**（标识/编号/机构号/域名/ROR），否则裸的「大学/研究所」会把
+  # 通用高校查询整片吸进来（同 japan_law 的汉字词教训）。
+  - (?i)(研究机构|科研机构|研究院|研究所|科学院|实验室|高校|大专院校).{0,10}(标识|编号|机构号|域名|ROR)
+  - (?i)\bROR\b|\bROR\s*(ID|identifier)\b|机构标识|机构编号
+  primary: wikidata
+- desc: 音乐/播客媒体搜索（影视已拆 film_search；MV 用词界避免误伤 MVP）
+  engines_combo:
+  - itunes
+  - musicbrainz
+  - netease_music
+  - deezer
+  - listenbrainz
+  - qq_music
+  fallback: itunes
+  name: media_search
+  parallel: true
+  patterns:
+  - (?i)(歌曲|音乐|专辑|新歌|单曲|\bMV\b|mp3|歌词|歌手|乐队|音乐人|主唱|好听的歌|好歌推荐|听歌|歌单|的歌|主题曲|片尾曲|插曲|播客|有声书|演唱会|巡演)
+  - (?i)\b(music|song|album|podcast|soundtrack|lyrics|singer|discography|concert|tour)\b
+  primary: itunes
+- desc: 图片/素材搜索（Openverse + Wikimedia Commons + 全网图片）
+  engines_combo:
+  - openverse
+  - wikimedia_commons
+  - ddgs_images
+  - anysearch
+  fallback: anysearch
+  name: image_search
+  parallel: true
+  patterns:
+  # 「雨景/雪景/夜景」这类**景观词本身就是图片意图**：中文用户说「雨景 摄影」
+  # 想要的是照片，不是天气。此前它们不在词表里，而域匹配是先到先得——被
+  # 后面的 chinese_general 兜底域截走（实测 route_reason 显示命中
+  # chinese_general 后 TF-IDF 落到 local_imdb）。
+  # 单字「摄影」不收：它太宽（「摄影技巧教程」是要文章不是要图），
+  # 收「摄影作品/摄影图」这类带结果的写法。
+  # 同理收「海报/封面图/图标/字体图」——实测 `vintage poster` 落
+  # general_search、`海报` 落 chinese_general，都是明确的图片需求被截走。
+  - (?i)(图片|壁纸|照片|图库|素材|插画|无版权|免费图片|头像|背景图|表情图|png|jpg 图片|壁纸下载|摄影作品|摄影图|写真|剧照|雨景|雪景|夜景|风景照|风光照|海报|封面图|logo 图|贴图|素材图|配图)
+  # 「图标」在 UI 排障句里指的是菜单栏/状态栏控件（图标不显示、图标消失），
+  # 不是找图需求。2026-10-23 回放实测：「菜单栏 第三方 图标 不显示 消失」
+  # 被锁进 image_search，主源 Openverse 返回图库结果。
+  - match: '(?i)图标'
+    unless: '(?i)(菜单栏|状态栏|工具栏|任务栏|dock|favicon|应用图标|app\s+icon|不显示|消失|丢失|missing|disappear|not\s+show|图标满|图标太多)'
+  # 单独的 image/picture 在技术任务句里是「处理图片」而非「找图」：
+  # 实测「PDF extract text image」被 image_search 接走。收窄到
+  # image/picture 这一条，wallpaper/photo/poster 等明确的找图词不受影响。
+  - match: '(?i)\b(image|picture)\b'
+    unless: '(?i)(extract|ocr|pdf|text|代码|python|api|库|命令|脚本|转换|识别|提取)'
+  - (?i)\b(wallpaper|photo|illustration|stock photo|free image|poster|icon set|clip ?art|thumbnail|artwork)\b
+  primary: openverse
+  # 版权优先：要「能合法用」的图时 openverse 带许可标注，ddgs 全网图多数
+  # 无授权信息。两条并行取回后由合并层按需取舍，而不是先跑一条再补另一条
+  # ——排序口径见 engines_combo 顺序（openverse 结果在同等分数下更靠前）。
+  # 中文查询由 ddgs_images 兜底：Openverse 对中文关键词命中率低（实测
+  # 「雪山 星空 壁纸」0 条），而 ddgs 走 Bing 图片索引有中文覆盖。
+- desc: 知识实体/维基数据查询
+  engines_combo:
+  - baidu_baike
+  - wikidata
+  - wikipedia
+  - zh_wikipedia
+  fallback: baidu_baike
+  name: entity_search
+  parallel: true
+  patterns:
+  - (?i)(维基数据|wikidata|知识实体|实体查询|词条实体|QID|SPARQL|知识图谱|百度百科)
+  - (?i)(是哪家公司|哪家机构|什么组织|属于哪个|隶属于|总部在哪)
+  primary: wikidata
+- desc: 知乎个人数据（本人创作/收藏/关注——个人创作运营与素材回溯；结构化路径不混 web 源）
+  engines_combo:
+  - zhihu_user
+  fallback: zhihu_user
+  name: zhihu_user_data
+  parallel: false
+  patterns:
+  - (?i)(我的知乎|知乎我的|我的创作|个人主页数据)
+  - (?i)我(的)?(文章|回答|想法|视频|提问|收藏|收藏夹|关注的人|关注列表)
+  primary: zhihu_user
+- desc: 知乎/观点/经验/评测
+  engines_combo:
+  - zhihu
+  - zhihu_global
+  - anysearch
+  fallback: anysearch
+  name: zhihu_content
+  parallel: true
+  patterns:
+  # 2026-10-21：只认「明确指向知乎/站内观点」的词。此前的 体验|评测|对比|
+  # 推荐|哪个好|值得买|好不好|要不要|求推荐|有什么 是中文查询的通用词，
+  # 实测把「蓝牙耳机推荐」「新能源汽车对比」这类通用消费查询锁到知乎单源
+  # （21 条样本里至少 9 条）。泛意图交给通用保底，覆盖更宽。
+  - (?i)(知乎|怎么看待|如何评价|知友)
+  primary: zhihu
+- desc: 学术论文搜索
+  # openreview/biorxiv 曾长期是「已实现但无域引用」的孤儿源：只能靠
+  # `--engine` 显式调用，自动路由永远选不中。AI/ML 顶会评审（OpenReview）
+  # 与生物医学预印本（bioRxiv/medRxiv）是通用学术检索补不上的盲区——
+  # 普通网页搜索在这个问题上给的是博客和二手解读。
+  #
+  # 排序由 fast 档的真实约束决定，不是审美问题：budget=2 且 must_keep=[primary]
+  # 会「腾位」（挤掉末位非保底成员），最终只有 2 个源能跑。实测三种排法：
+  #   primary=arxiv      + [arxiv, openreview, biorxiv, ...] → arxiv + openreview
+  #   primary=openreview + [openreview, biorxiv, arxiv, ...] → openreview + biorxiv
+  #   primary=arxiv      + [arxiv, openalex, ..., openreview] → arxiv + openalex（丢新源）
+  # 取第一种：保住 arxiv（覆盖最广），同时把 openreview 顶进可见位；biorxiv 留第 3
+  # 位，deep/research 不截断时参与（实测 deep 跑 openreview+arxiv+biorxiv）。
+  # primary 必须落在前 2 位内，否则 must_keep 腾位反会把新源挤出去。
+  engines_combo:
+  - arxiv
+  - openreview
+  - biorxiv
+  - openalex
+  # 2026-09-19 追加，插在**第 5/6 位**——这个位次是算出来的，不是审美：
+  # route._new_source_extra 的加槽额度 = min(最深新源位次 - base, cap)，
+  # cap 在 auto/balanced 档为 4、base 为 3，故「两个新源都能进 kept」要求
+  #   最深位次 <= base + cap = 7。
+  #   · 放队尾（位次 9/10）→ 额度被封顶到 4、预算 7 < 9，两源全被截断
+  #     （表现为「装了但路由不带它」，test_new_source_reachability 会红）
+  #   · 放第 3/4 位 → 预算够，但会把 biorxiv 挤出 fast 档（实测 deep 档
+  #     combo 缩到 [arxiv, openreview, local_pubmed, core]，是真回归）
+  #   · 放第 5/6 位 → deepest=6、extra=min(3,4)=3、预算 6，恰好覆盖且
+  #     arxiv/openreview/biorxiv/openalex 前四位次一律不动
+  #     local_pubmed — 生物医学全文；此前是坏源（实测 0 条 / HTTP 400），本次修复
+  #     core         — 开放获取全文 + PDF 直链，补「元数据之外的全文层」
+  - local_pubmed
+  - core
+  - cinii
+  - crossref
+  - europepmc
+  - dblp
+  - semantic_scholar
+  - doaj
+  - figshare
+  - hal
+  - cnii
+  fallback: openalex
+  name: academic
+  parallel: true
+  patterns:
+  # 中文论文语境词此前是缺口：规则里有英文 preprint，却没有「预印本」。
+  # 实测「生物医学预印本」因此一个域都不命中，掉进通用兜底（combo 变成
+  # bocha+anysearch），biorxiv/openreview 这些已实现的源永远轮不上。
+  # 2026-10-25 补 unless：论文写作/评审的 howto 形态（怎么写/查重/盲审/开题）
+  # 不是找论文——实测两类都落本域，arxiv 答不了写作技巧。只否决这一条，
+  # 「综述 论文」等真检索语境不受影响。
+  - match: '(?i)(论文|\bpaper\b|预印本|preprint|arXiv|bioRxiv|medRxiv|DOI|引用|citation|学术|文献|期刊|学报|综述|同行评议|影响因子|openalex|crossref|europe pmc|dblp|PubMed|知网|万方|维普)'
+    unless: '(?i)(怎么写|查重|降重|盲审|开题|致谢|选题|范文|抄袭|写作技巧|参考文献格式)'
+  - \b\d{4}\.\d{4,5}\b
+  # 2026-09-30：模型名词表拆成独立条目并挂 unless。此前裸 (?i)...|BERT|GPT)
+  # 是子串匹配，「chatgpt 使用技巧」「如何用 GPT 写周报」「gpt-5 发布」这类
+  # 高频日常查询全被抢进学术论文域（实测返回 GPT-4 论文而非使用技巧）。
+  # unless 与 weather 域同构：日常使用/对比/产品语境只否决**这一条**触发词，
+  # 「GPT 训练方法 综述」等真论文语境不受影响（其它条目照常命中）。
+  # 注意 unless 是子串语义，写「对比|vs」会误伤「BERT vs GPT 对比实验」——
+  # 学术对比通常带论文词（综述/实验/论文），由第 1 条兜住，这里只拦产品语境。
+  - match: '(?i)(transformer|attention|neural\s+network|deep\s+learning|machine\s+learning|BERT|GPT)'
+    # 「工程实践/博客/案例」是产品与经验文章语境，不是论文。实测「GPT
+    # 工程实践 清理死代码」被 academic 接走，arXiv 返回 AI 教育论文。
+    unless: '(?i)(技巧|教程|怎么用|如何|使用|入口|官网|注册|充值|账号|订阅|价格|发布|下载|安装|对比|哪个好|好用|推荐|周报|写作|助手|插件|镜像|平替|魔法|翻墙|工程实践|实践|博客|文章|官方博客|公司|团队|案例)'
+  - (?i)(論文|ジャーナル|学会誌|査読|研究論文|プレプリント)
+  primary: arxiv
+- desc: 技术深度研究
+  engines_combo:
+  - openalex
+  - arxiv
+  - semantic_scholar
+  - github
+  - europepmc
+  fallback: openalex
+  name: tech_deep
+  parallel: true
+  patterns:
+  - (?i)(research|deep dive|综述|survey|state of the art|SOTA)
+  primary: openalex
+- desc: 购物评测/选购推荐
+  engines_combo:
+  - zhihu
+  - anysearch
+  fallback: anysearch
+  name: shopping
+  parallel: true
+  patterns:
+  # 注意：不要用裸 \bbest\b / review / comparison，会误伤 "best practices" 等技术查询
+  # 2026-10-21：泛购物意图（评测/推荐/哪个好/值得买/选购/入手）不再由本域
+  # 独占——它们占中文查询的很大一块，锁到知乎单源等于用问答站替代全网。
+  # 这里只留「购物动作」本身；泛意图落通用保底（octen/anysearch），覆盖更宽。
+  - (?i)(踩坑|避雷|种草|拔草|海淘|好物|开箱|平替)
+  - (?i)\b(product\s+review|buyer's?\s+guide|worth\s+buying|best\s+buy|shopping)\b
+  primary: zhihu
+- desc: 语义发现/开放式调研（Exa 语义引擎）
+  engines_combo:
+  - exa
+  - anysearch
+  - lieu
+  - marginalia
+  - searchmysite
+  - wiby
+  - uapi
+  - parallel_free
+  - tavily
+  - firecrawl
+  - brave
+  - felo
+  - searxng
+  fallback: anysearch
+  name: semantic_discovery
+  parallel: false
+  patterns:
+  - (?i)(find me|discover|explore|landscape|ecosystem|what are the best|top.*tools|emerging|trending.*202[56])
+  - (?i)(有哪些值得关注|行业格局|赛道分析|盘点一下|梳理一下)
+  primary: exa
+- desc: 代码搜索/开源项目
+  engines_combo:
+  - github
+  - mdn
+  - huggingface
+  - anysearch
+  fallback: github
+  name: code_search
+  parallel: true
+  patterns:
+  # 裸「开源」太宽：品牌/产品句（「雪原 开源 投研 搜索工具」）也会
+  # 命中，GitHub 慢源要 7s 且只回一条。只收「开源项目/代码/仓库/库/软件/
+  # 框架」这类明确指向代码仓库的说法；有 github/源码 的查询仍走本域。
+  # 2026-10-25 补 unless：药品语境让位 medical——「用法」子串会命中
+  # 「用法用量」（实测药品说明书查询被 GitHub/MDN 接走）。
+  - match: '(?i)(github|source code|源码|开源\s*(项目|代码|仓库|库|软件|框架)|函数|实现|用法|snippet)'
+    unless: '(?i)(用法用量|说明书|不良反应|禁忌|症状|服用|剂量|药品|药物)'
+  # 「统一社会信用代码」是工商登记字段，不是代码搜索。拆出「代码」单条，
+  # 让 company_search（更靠后）能接到这类查询。
+  - match: '(?i)(代码)'
+    # 「代码」在文章/工程实践句里是主题词，不是找仓库。实测「示例公司 官方
+    # 博客 … 维护代码库 … 死代码」被 code_search 接走，GitHub 返回 OpenGL
+    # 和 MDN 的 sidebarAction。让位给 chinese_tech_deep 的中文技术组合。
+    unless: '(?i)(统一社会信用代码|社会信用代码|信用代码|区划代码|行政代码|邮政编码|股票代码|证券代码|基金代码|基金份额代码|商品代码|HS\s*代码|海关编码|商品编码|验证码|信用卡|安全码|CVV|官方博客|博客|文章|工程实践|实践|维护|重构|死代码|屎山|清理|经验|案例|周报|月报)'
+  - (?i)\b(repo|repository|library|package|npm|pip|cargo)\b
+  # API 在「A vs B / 对比 / 区别」句里要的是概念解释，不是代码仓库：
+  # 实测「kubernetes ingress vs gateway api」被 code_search 接走，GitHub 回
+  # 两个示例仓、MDN 回 502/504 错误页。让位给 english_tech 的通用组合。
+  - match: '(?i)\b(API|api)\b'
+    unless: '(?i)(\bvs\b|\bversus\b|\bcompare\b|\bcomparison\b|\bdifference\b|对比|区别|差异)'
+  - (?i)\b(example|examples|example\s+code)\b
+  primary: github
+- desc: 网络梗/流行语/俚语/黑话
+  engines_combo:
+  - itotii
+  - urban_dictionary
+  - know_your_meme
+  - anysearch
+  fallback: itotii
+  name: meme_slang
+  parallel: true
+  patterns:
+  - (?i)(梗(?!概)|meme|俚语|slang|黑话|流行语|网络用语|网络热词|玩梗|出圈|抽象话|缩写|圈层用语|语录|表情包|梗百科|热梗)
+  - (?i)(这是什么梗|啥意思|什么意思.*梗|梗.*意思|internet culture)
+  primary: itotii
+- desc: 事实查询/快速问答
+  engines_combo:
+  - wikipedia
+  - byted
+  - wolframalpha
+  fallback: wikipedia
+  name: fact_check
+  parallel: true
+  patterns:
+  - (?i)(what is|who is|when did|where is|how many|how much)
+  - (?i)(是什么|是谁|什么时候|在哪里|多少|多少钱)
+  primary: wikipedia
+- desc: 全球事件/舆情（Google News RSS + 中文财经快讯）
+  engines_combo:
+  - google_news
+  - em_global_news
+  - cls_telegraph
+  fallback: em_global_news
+  name: global_event
+  parallel: false
+  patterns:
+  - (?i)(全球事件|国际事件|地缘政治|地缘|局势|冲突|抗议|政变|选举|公投|恐怖袭击|军事行动|制裁|外交|停火|谈判|全球舆情|全球动态|worldwide|global\s*event)
+  # 2026-10-26：英文新闻查询此前只认 election result，`US election latest`
+  # 落进通用兜底（yuanbao），DeepSeek 没有机会。放宽到 election/elections +
+  # foreign policy；产品/购物语境由 unless 挡住。
+  - match: '(?i)\b(geopolitical|conflict|protest|coup|elections?|referendum|terror\s*attack|military\s*action|sanctions?|ceasefire|diplomatic|foreign\s*policy|global\s*unrest)\b'
+    unless: '(?i)(product|shopping|deal|coupon|review|best\s+buy|laptop|phone|headphone)'
+  primary: google_news
+
+- desc: 国际新闻实时流（一手外媒种子：卫报 / France 24 / 德国之声）
+  engines_combo:
+  - guardian_rss
+  - france24
+  - dw_news
+  fallback: guardian_rss
+  name: intl_news_flash
+  parallel: true
+  patterns:
+  - (?i)(国际新闻|国际要闻|今日国际|国外新闻|国际动态|国际头条|外媒|海外新闻)
+  - (?i)\b(world\s+news|international\s+news|global\s+headlines|foreign\s+news|overseas\s+news)\b
+  primary: guardian_rss
+
+- desc: 各国本地语言一手新闻流（按查询语言选源：韩/俄/阿/西/葡/法/德/日/泰/越/印尼/土/希/捷）
+  engines_combo:
+  - anysearch
+  - yna
+  - tass
+  - aljazeera
+  - elpais
+  - folha
+  - lefigaro
+  - faz
+  - nhk
+  - matichon
+  - vnpress
+  - antara
+  - hurriyet
+  - ynet
+  - ct24
+  - seltz
+  fallback: anysearch
+  name: world_news
+  parallel: true
+  patterns:
+  - (?i)(뉴스|новости|أخبار|noticias|notícias|nouvelles|actualités|Nachrichten|ニュース|ข่าว|tin tức|berita|haberler|חדשות|zprávy)
+  primary: anysearch
+
+- desc: 声明核验/辟谣（事实核查机构的声明级真伪判定）
+  engines_combo:
+  - factcheck_org
+  - full_fact
+  - anysearch
+  fallback: anysearch
+  name: claim_check
+  parallel: true
+  patterns:
+  - (?i)(辟谣|谣言|传言|不实信息|假消息|误导性|事实核查|是真的吗|是否属实)
+  - (?i)\b(fact[-\s]?check\w*|debunk\w*|misinformation|disinformation|hoax|fake\s+news)\b
+  primary: factcheck_org
+
+- desc: 实时新闻/事件（zhihu_global #2：中文 web 时事实测最强场景，836-1343ms）
+  engines_combo:
+  - byted
+  - zhihu_global
+  - people_daily
+  - google_news
+  - octen
+  - you
+  - realtime_index
+  fallback: byted
+  name: news_realtime
+  parallel: true
+  patterns:
+  - (?i)(最新新闻|最新进展|今天发生|突发|breaking)
+  # `latest` 单独出现不足以判实时新闻：软件/技术查询（latest version、
+  # AI agent framework 2026 latest）会被误路由到这里，combo 只有新闻源。
+  # 只保留明确的新闻搭配（latest on/about/in、latest news/headlines/
+  # developments/events）；版本语义的 latest 让位给技术/通用域（issue #18）。
+  - (?i)\bnews\b
+  - (?i)\blatest\s+(?:on|about|in|news|headlines?|developments?|events?)\b
+  primary: byted
+- desc: 中文技术深挖（先于英文技术域/中文通用域；要求含中文）
+  engines_combo:
+  - byted
+  - octen
+  - juejin
+  - cn_ai_news
+  - parallel
+  fallback: byted
+  name: chinese_tech_deep
+  parallel: true
+  patterns:
+  - match: '(?i)[一-鿿].*(编程|代码|算法|架构|框架|框架对比|性能优化|源码分析|实现原理|教程|指南|原理|底层|综述|深入|深挖|架构设计|实现|用法)'
+    unless: '(?i)(统一社会信用代码|社会信用代码|信用代码|区划代码|行政代码|邮政编码)'
+  # 拉丁语言名必须有字母数字边界：裸 alternation 会让 Go 命中 argo、让
+  # Java 命中 JavaScript（顺序靠前会截断）。实测「重启后 django 自检」被
+  # 「Go ⊂ argo」锁进本域。
+  - (?i)[一-鿿].*(?<![a-zA-Z0-9])(Rust|Python|Golang|Go|Java|JavaScript|TypeScript|React|Vue|Docker|K8s|Cursor|Copilot|Windsurf|LLMs?)(?![a-zA-Z0-9])
+  - (?i)[一-鿿].*(AI编程|大模型|量子|神经网络|机器学习|深度学习)
+  primary: byted
+- desc: 英文技术通用（octen 主搜，低延迟；anysearch #2 作 hedged 救援；先于 catch-all）
+  engines_combo:
+  - octen
+  - anysearch
+  - exa
+  - keenable
+  fallback: exa
+  name: english_tech
+  parallel: true
+  patterns:
+  - (?i)(async|performance|best practices|tutorial|guide|how to|internals|SDK|framework)
+  - (?i)\b(API|api)\b
+  - (?i)\b(Rust|Python|JavaScript|TypeScript|React|Vue|Node|Docker|Kubernetes|asyncio)\b
+  primary: octen
+- desc: 公司注册/尽调（GLEIF 法人主数据 + OpenCorporates 注册库；元宝补中文企业信息）
+  # 元宝放第 1 位（2026-10-22）：本域 patterns 含「股东/法人/注册资本/工商信息」，
+  # 但 combo 原本只有国际法人库（gleif/opencorporates）+ 百科（baidu_baike），
+  # 对中国**非上市**企业全废——实测「长亭科技 股东 持股比例」被路由到本域后，
+  # opencorporates 熔断 + baidu_baike 只返回同名「XX科技有限公司」干扰，5 条无一命中
+  # （2026-10-22 实测复现 2026-10-14 的老问题）。元宝实测能返回天眼查/企查查/
+  # 爱企查的结构化股东表（长亭未来 100% 控股、阿里巴巴 17.7685%），是本域唯一能
+  # 交付中文企业信息的源，放第 1 位确保进 budget=2 窗口（combo_budget 只按声明
+  # 顺序取前 2，见 engine_policy.combo_budget）。
+  engines_combo:
+  - yuanbao
+  - gleif
+  - opencorporates
+  - cninfo
+  - baidu_baike
+  fallback: opencorporates
+  name: company_search
+  parallel: false
+  patterns:
+  - (?i)(公司注册|注册号|统一社会信用代码|工商信息|股东|法人|注册资本|经营范围|尽调|工商登记|企业信息)
+  # 2026-10-25 补：尽调风险（注销/吊销/经营异常/行政处罚）、开票（开票信息/税号）、
+  # 人查公司（担任法定代表人/名下公司）三类。unless 锁住办事指南形态（流程/
+  # 怎么办/条件/材料…）——「公司注销流程 怎么办」是 howto 不是主体查询，合成名
+  # 双向锁用例见 matrix_search_eval ROUTE_MATRIX。org_entity 侧同日补了对应
+  # 让位词（见其 unless 注释），两类改动必须成对出现。
+  - match: '(?i)(注销|吊销|经营异常|行政处罚|开票信息|开票|税号|担任法定代表人|名下公司|实际控制人是谁)'
+    unless: '(?i)(流程|怎么办|如何|怎么办理|怎样|条件|材料|手续|多久|费用|办理|指南)'
+  - (?i)(\bLEI\b|法人识别码|法人标识|法人主数据|legal\s+entity\s+identifier)
+  - (?i)\b(company\s*registration|incorporation|registered\s+number|business\s+registry|company\s+search|corporate\s+records)\b
+  - (?i)(会社|法人|登記|기업|법인|등록)
+  primary: opencorporates
+- desc: 视频内容搜索（B站为主，anysearch 兜底；显式视频意图才触发）
+  # 2026-10-27 新增。只收「明确要看视频」的查询：视频教程/B站/YouTube/
+  # 结尾的「视频」，以及短视频/长视频。泛词「教程」「运营」不进来，否则
+  # 大量文本教程会被锁进只有两个视频源的 combo，结果面反而变窄。
+  # 位置必须排在 chinese_general 之前：后者 patterns 是任意汉字，先命中就
+  # 把视频查询吃掉了（实测「红烧肉 做法 视频」此前路由到元宝+anysearch）。
+  engines_combo:
+  - bilibili
+  - parallel_free
+  - anysearch
+  fallback: anysearch
+  name: video
+  parallel: true
+  no_early_stop: true
+  patterns:
+  - '(?i)(视频教程|视频讲解|视频版|视频攻略|视频测评|视频评测|开箱视频|测评视频|横评视频|视频合集|看视频|找视频|求视频)'
+  - '(?i)(b站|bilibili|youtube|油管|抖音视频|快手视频|西瓜视频)'
+  - '(?i)(视频\s*$)'
+  - match: '(?i)(短视频|中视频|长视频)'
+    unless: '(?i)(运营|营销|变现|涨粉|算法|推荐机制|商业|投放|广告|行业|报告|数据|趋势|平台|生态)'
+  primary: bilibili
+- desc: 中文通用搜索（octen #3 作 bocha/byted 弱结果时的多语言救援；yuanbao #2 为权威源对冲）
+  # yuanbao 放第 2 位（2026-10-21）：它不是「备选」而是**对冲位**。当月实测
+  # bocha/octen 报 403（账户余额不足）、byted 报 10406（免费额度耗尽），三个
+  # 主力同时被 is_hard_down 排除，combo 实际只剩 anysearch+zhihu_global；
+  # 而同 6 个中文查询对拍 anysearch 中位 2664ms、日期覆盖 0%，yuanbao 中位
+  # 699ms、日期覆盖 96%——放第 2 位意味着主力全挂时它直接顶上。
+  #
+  # 额度可耗尽（默认 2000 次/月；更高套餐改 engines/specs/yuanbao.yaml 的 limit），
+  # 但耗尽后 is_hard_down 会自动把它从 combo 摘掉，组合回落到 anysearch/zhihu_global
+  # 形态，不报错、不留半截状态。改档位后跑 scripts/sync_backends.py。
+  engines_combo:
+  - bocha
+  - yuanbao
+  - byted
+  - octen
+  - anysearch
+  - zhihu_global
+  - wechat_sogou
+  - local_search
+  - so
+  - shenma
+  - metaso
+  fallback: byted
+  name: chinese_general
+  parallel: true
+  patterns:
+  - '[一-鿿]'
+  primary: bocha
+- desc: 本地中文搜索
+  engines_combo:
+  - local_search
+  - bocha
+  fallback: local_search
+  name: local_chinese
+  parallel: true
+  patterns:
+  - (?i)(百度|搜狗|site:baidu.com|site:sogou.com)
+  primary: local_search
+- desc: 本地新闻搜索
+  engines_combo:
+  - local_search
+  - byted
+  fallback: byted
+  name: local_news
+  parallel: true
+  patterns:
+  - (?i)(本地新闻|bing news|google news|news rss)
+  primary: local_search
+- desc: 本地代码搜索
+  engines_combo:
+  - local_search
+  - github
+  - anysearch
+  fallback: anysearch
+  name: local_code
+  parallel: true
+  patterns:
+  - (?i)(stackoverflow|npm package|gitlab repo|github repo|site:stackoverflow.com)
+  primary: local_search
+- desc: 本地学术搜索
+  engines_combo:
+  - local_search
+  - arxiv
+  - semantic_scholar
+  fallback: arxiv
+  name: local_academic
+  parallel: true
+  patterns:
+  - (?i)(arxiv api|semantic scholar|crossref|pubmed|site:arxiv.org)
+  primary: local_search
+- desc: 本地参考百科（+维基文库古文公版文献）
+  engines_combo:
+  - local_search
+  - wikipedia
+  - wikisource
+  fallback: wikipedia
+  name: local_reference
+  parallel: true
+  patterns:
+  - (?i)(wikipedia api|wiktionary|wikiquote|nominatim|openstreetmap)
+  - (古文|文言文|古诗文|古文原文|维基文库|wikisource|公版书)
+  primary: local_search
+- desc: 本地通用搜索（兜底）
+  engines_combo:
+  - local_search
+  - anysearch
+  fallback: anysearch
+  name: local_general
+  parallel: true
+  patterns:
+  - (?i)(本地搜索|local search|零成本|free search)
+  primary: local_search
+- desc: 社交平台/UGC/舆论
+  engines_combo:
+  - zhihu
+  - hackernews
+  - bilibili
+  - v2ex
+  - twitter
+  - fxtwitter
+  - reddit
+  - xiaohongshu
+  - weibo
+  - hatena_bookmark
+  - qiita
+  # fallback 原为 zhihu（与 primary 相同，形同虚设）；anysearch 作通用 web 兜底，
+  # 平台源全军覆没时（如 zhihu 缺密钥被踢）仍有相关结果
+  fallback: anysearch
+  # 平台引擎按关键词召回，噪声结果也会满足条数阈值；禁早停让通用源参与 RRF 融合，
+  # 防止「提到平台词 ≠ 搜平台」的查询被 bilibili 噪声短路
+  no_early_stop: true
+  name: social
+  parallel: true
+  patterns:
+  # `v2ex` 让位给 v2ex_search（2026-10-22）：本域 patterns 含 v2ex，且
+  # route_domains._social_domain_first 会把 social 提到命中列表首位——实测
+  # 「v2ex 技术社区」落本域用 hackernews 搜（HackerNews 里确有一批 V2EX 讨论帖，
+  # 但那是转载不是社区本身），而 v2ex_search 才是垂直域。从 patterns 移除 v2ex。
+  - (?i)(小红书|抖音|推特|twitter|reddit|b站|bilibili|微博|评论|帖子|热门|trending|viral|public opinion|public sentiment|market sentiment|舆论|舆情|种草|拔草|用户体验|口碑)
+  - (?i)(xhs|douyin|tweet|retweet|up主|博主|粉丝|点赞|转发|收藏)
+  - (?i)(from\s*:|to\s*:|subreddit\s*:|lang\s*:|filter\s*:images|min_faves\s*:|min_retweets\s*:|since\s*:|until\s*:|nitter\b|via\s*:)
+  primary: zhihu
+  quote: false
+
+engines:
+
+  redskill:
+    type: cli
+    label: 小红书REDSkill
+    enabled: true
+    cost_tier: free
+    qps: 1
+    priority: 5
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - skill
+    desc: 小红书 REDSkill 排行榜与全量技能检索（47650 技能，data.json 本地缓存，免认证）
+    timeout: 15
+    cmd:
+    - python3
+    - scripts/redskill/redskill_engine.py
+    search_args:
+    - search
+    - '{query}'
+    - '-n'
+    - '{n}'
+    env: {}
+  tinyfish:
+    # 需要自配 ARGO_TINYFISH_API_KEY；未配置时不可用。
+    # explicit_only：不参与默认 fan-out，配好 key 后用 --engine 显式调用；
+    # 声明在此，避免被可达性门禁当成「死源」误报。
+    explicit_only: true
+    enabled: true
+    label: TinyFish 实时搜索
+    cost_tier: free
+    qps: 1
+    priority: 12
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - general
+    - english
+    - chinese
+    - news
+    desc: TinyFish 实时网页搜索（免费，浏览器渲染，结果含原文摘要，X-API-Key 认证）
+    method: GET
+    query_param: query
+    timeout: 15
+    type: http
+    url: https://api.search.tinyfish.ai
+    headers:
+      X-API-Key: '{TINYFISH_API_KEY}'
+    extra_params:
+      domain_type: web
+    output_map:
+      items: results
+      item_title: title
+      item_url: url
+      item_summary: snippet
+      item_source: site_name
+      item_published_at: date
+  tinyfish_news:
+    # 需要自配 ARGO_TINYFISH_API_KEY；未配置时不可用。
+    # explicit_only：不参与默认 fan-out，配好 key 后用 --engine 显式调用；
+    # 声明在此，避免被可达性门禁当成「死源」误报。
+    explicit_only: true
+    enabled: true
+    label: TinyFish 实时新闻
+    cost_tier: free
+    qps: 1
+    priority: 12
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - news
+    - english
+    desc: TinyFish 实时新闻搜索（免费，含 publisher 与发布日期）
+    method: GET
+    query_param: query
+    timeout: 15
+    type: http
+    url: https://api.search.tinyfish.ai
+    headers:
+      X-API-Key: '{TINYFISH_API_KEY}'
+    extra_params:
+      domain_type: news
+    output_map:
+      items: results
+      item_title: title
+      item_url: url
+      item_summary: snippet
+      item_source: site_name
+      item_published_at: date
+  tinyfish_paper:
+    # 需要自配 ARGO_TINYFISH_API_KEY；未配置时不可用。
+    # explicit_only：不参与默认 fan-out，配好 key 后用 --engine 显式调用；
+    # 声明在此，避免被可达性门禁当成「死源」误报。
+    explicit_only: true
+    enabled: true
+    label: TinyFish 论文搜索
+    cost_tier: free
+    qps: 1
+    priority: 12
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - academic
+    - english
+    desc: TinyFish 学术论文搜索（免费，含作者/发表处/年份/被引/pdf_url）
+    method: GET
+    query_param: query
+    timeout: 15
+    type: http
+    url: https://api.search.tinyfish.ai
+    headers:
+      X-API-Key: '{TINYFISH_API_KEY}'
+    extra_params:
+      domain_type: research_paper
+    output_map:
+      items: results
+      item_title: title
+      item_url: url
+      item_summary: snippet
+      item_source: site_name
+      item_published_at: date
+  opencorporates:
+    type: opencorporates
+    enabled: true
+    label: OpenCorporates 公司注册
+    cost_tier: free
+    qps: 2
+    priority: 56
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    # 2026-10-28 直连实测：匿名请求被上游全面拒 401，API 需 api_token（免费档可申请）
+    required_env:
+    - OPENCORPORATES_API_TOKEN
+    coverage:
+    - company
+    - business
+    - legal
+    desc: OpenCorporates 全球公司注册（尽调/反欺诈，需 api_token）
+    timeout: 10
+  google_patents:
+    type: google_patents
+    enabled: true
+    label: Google Patents 专利
+    cost_tier: free
+    qps: 2
+    priority: 57
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - patent
+    - tech
+    - ip
+    desc: Google Patents 专利搜索（技术尽调/竞品分析，免认证）
+    timeout: 10
+  local_search:
+    type: cli
+    enabled: true
+    label: Local Search 聚合
+    cost_tier: free
+    qps: 10
+    priority: 1
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    cmd:
+    - python3
+    - sub-skills/local-search/search_v3.py
+    search_args:
+    - '{query}'
+    - --n
+    - '{n}'
+    - --mode
+    - '{mode}'
+    - --json
+    timeout: 10
+    env: {}
+  anysearch:
+    type: anysearch
+    # 历史 CLI 直连脚本已归档 .trash/2026-08-25_anysearch_http.py；
+    # cmd/args 仅作记录保留，进程内 builder 不消费。
+    cmd:
+    - python3
+    - scripts/anysearch_http.py
+    enabled: true
+    label: AnySearch
+    cost_tier: free
+    qps: 5
+    priority: 1
+    # 2026-10-21：默认额度按 1000/日 配置（账号实际可能更高，按默认口径走）
+    limit: 1000
+    period: day
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - general
+    - tech
+    desc: 通用搜索主力，进程内 JSON-RPC（HttpClient），零 token
+    # 显式声明 timeout：`search._engine_retries` 的约定是「已声明 timeout ≥8s
+    # 的引擎不再叠加引擎级重试」（慢源超时即弃，避免叠乘放大延迟）。
+    # 此前未声明 → 被施加 retry_count=1（2 次尝试），与 builder 内的
+    # HTTP 级重试叠乘出最坏 32s（实测 31.3s）。声明后引擎级重试为 0，
+    # 配合 builder 的 max_retries=0，单次调用最多付 1 个 8s 超时。
+    timeout: 8
+    env: {}
+    search_args:
+    - search
+    - '{query}'
+    - -n
+    - '{n}'
+  arxiv:
+    enabled: true
+    label: arXiv学术论文
+    cost_tier: free
+    qps: 1
+    priority: 7
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - academic
+    desc: arXiv 论文搜索
+    format: xml
+    method: GET
+    query_param: search_query
+    timeout: 15
+    type: http
+    url: http://export.arxiv.org/api/query
+  bocha:
+    body:
+      count: '{n}'
+      freshness: oneYear
+      query: '{query}'
+      summary: true
+    enabled: true
+    label: 博查搜索
+    cost_tier: low
+    qps: 5
+    priority: 9
+    # 按量付费：不设次数上限（2026-10-22 用户更正）。额度由博查控制台后付，
+    # argo 侧只在成本预算层可另设上限（argo budget set bocha ...）。
+    cost_per_call: 0.0001
+    cost_unit: credit
+    coverage:
+    - chinese
+    - general
+    desc: 博查搜索 API（中文，freshness 按查询时效动态化）
+    headers:
+      Authorization: Bearer {BOCHA_API_KEY}
+      Content-Type: application/json
+    method: POST
+    timeout: 8
+    type: bocha
+    url: https://api.bochaai.com/v1/web-search
+  bocha_ai:
+    body:
+      answer: false
+      count: '{n}'
+      freshness: noLimit
+      query: '{query}'
+      stream: false
+    enabled: true
+    label: 博查AI搜索
+    cost_tier: low
+    qps: 5
+    priority: 9
+    # 按量付费：同 bocha，不设次数上限。
+    cost_per_call: 0.001
+    cost_unit: credit
+    coverage:
+    - chinese
+    - general
+    - vertical
+    desc: 博查 AI 搜索（ai-search 端点网页结果直连）
+    headers:
+      Authorization: Bearer {BOCHA_API_KEY}
+      Content-Type: application/json
+    method: POST
+    timeout: 12
+    type: bocha_ai
+    url: https://api.bochaai.com/v1/ai-search
+  brave:
+    enabled: false
+    disabled_reason: 72fd95a 源治理轮批量停用；需 API key，通用网页能力与免密钥源重叠，重开前需实测对比
+    label: Brave
+    cost_tier: low
+    coverage:
+    - general
+    desc: Brave Search API
+    extra_params:
+      count: '{n}'
+    format: json
+    headers:
+      Accept: application/json
+      Accept-Encoding: gzip
+      X-Subscription-Token: '{BRAVE_API_KEY}'
+    method: GET
+    query_param: q
+    timeout: 8
+    type: http
+    url: https://api.search.brave.com/res/v1/web/search
+  byted:
+    body:
+      Count: '{n}'
+      NeedSummary: true
+      Query: '{query}'
+      SearchType: web
+    enabled: true
+    label: 字节搜索
+    cost_tier: low
+    qps: 5
+    priority: 2
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - general
+    - news
+    - chinese
+    desc: 字节搜索 API，中文通用/news
+    headers:
+      Authorization: Bearer {WEB_SEARCH_API_KEY}
+      Content-Type: application/json
+      X-Traffic-Tag: skill_web_search
+    method: POST
+    output_map:
+      item_source: SiteName
+      item_summary: Summary
+      item_title: Title
+      item_url: Url
+      items: Result.WebResults
+    timeout: 8
+    type: http
+    url: https://open.feedcoopapi.com/search_api/web_search
+  crossref:
+    enabled: true
+    label: Crossref
+    cost_tier: free
+    qps: 2
+    priority: 40
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - academic
+    desc: Crossref DOI 元数据 API（免认证，礼貌池 mailto）
+    extra_params:
+      mailto: unified-search@local
+      rows: '{n}'
+    method: GET
+    query_param: query
+    timeout: 12
+    type: http
+    url: https://api.crossref.org/works
+    output_map:
+      items: message.items
+      item_title: title
+      item_url: URL
+      item_summary: publisher
+    headers:
+      User-Agent: argo-search/2.5 (mailto:unified-search@local)
+  exa:
+    enabled: true
+    label: Exa语义搜索
+    cost_tier: api
+    qps: 1
+    priority: 14
+    limit: 1000
+    period: month
+    # 每月 $10 赠金按 1000 次折算 → $0.01/次。此前写 0 表示「赠金不计成本」，
+    # 结果是 $10 预算永远不消耗、面板上的额度无法参与调度（2026-10-22 修正）。
+    cost_per_call: 0.01
+    cost_unit: usd
+    coverage:
+    - semantic
+    - general
+    - english
+    - chinese
+    desc: Exa 语义搜索（embedding 匹配 + 内容摘要，新户 $20 赠金 + 每月 $10 赠金）
+    timeout: 15
+    type: exa
+  parallel:
+    enabled: true
+    label: Parallel搜索
+    cost_tier: api
+    qps: 5
+    priority: 11
+    period: month
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - general
+    - chinese
+    - english
+    desc: Parallel AI 批量搜索（excerpts 长文摘录，结果自带正文省 fetch）
+    timeout: 15
+    canary_query: rust async
+    type: parallel
+    # 密钥声明（缺失时状态转 missing_key，避免路由选中必然失败的引擎）：
+    # builder 内读 PARALLEL_API_KEY；此前未声明导致状态误报 ready，
+    # 实际调用恒定返回 "PARALLEL_API_KEY 未设置"。
+    required_env:
+    - PARALLEL_API_KEY
+  parallel_free:
+    enabled: true
+    label: Parallel免费搜索
+    cost_tier: free
+    qps: 1
+    priority: 55
+    period: month
+    cost_per_call: 0.0
+    cost_unit: free
+    # daily_support：免费 MCP 端点为共享免费层、上游未公布配额，
+    # 日常 combo 只做补位（firecrawl 同款保护策略），不进前排烧额度
+    tier: daily_support
+    coverage:
+    - general
+    - chinese
+    - english
+    desc: Parallel 免费搜索（官方免费 MCP 端点 search.parallel.ai，无账号无 key；excerpts 长文摘录省 fetch；与按量计费的 parallel REST 通道分立，作其缺位时的补位）
+    timeout: 15
+    canary_query: rust async
+    type: parallel_free
+  seltz:
+    enabled: true
+    label: Seltz搜索
+    # 英文主力（2026-09-16 实测）：英文查询稳定可用——美联储/OpenAI/英伟达/
+    # python asyncio/open source LLM 五条全中，结果自带发布日期与正文摘录（省
+    # 一次 fetch）。中文查询全语料均差（同语料下英文 3/3 有答案、中文 3/3 拒答
+    # 且引用指向时政类条目），故用 langs 限定为英文，不靠自然中立。
+    cost_tier: api
+    qps: 1
+    priority: 8
+    period: month
+    # 注册一次性赠 20000 次（官方口径），按月上限保守看管防烧穿
+    limit: 20000
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - news
+    - english
+    desc: Seltz 搜索（英文主力，news 语料；结果带发布日期与正文摘录；中文无召回价值已用 langs 排除）
+    timeout: 15
+    canary_query: rust async
+    type: seltz
+    # 语言限定：engine_langs 只认 spec.langs / ENGINE_LANGS 表，不看 coverage。
+    # 不写这条则默认 ["*"] 语言中立，中文查询也会被路由过来——这正是中文查询
+    # 拿到时政类无关条目的通路。限定 en 后中文查询不再选它。
+    langs:
+    - en
+    # 能力族：归 news_flash（快讯/电报，同 google_news / people_daily）。
+    # 原归 web_general 属误判——它答的是新闻类问题；且 web_general 族在
+    # dedupe_by_family 里 max_per_family=2，与 octen/anysearch 争同一批槽位
+    # 必被挤掉（实测 route 层解析出的 combo 里没有它）。归 news_flash 后
+    # 不再被全网搜索族去重剪掉。
+    family: news_flash
+    # 语料选择：上游只有 news/wikipedia/people/companies，不传默认 news。
+    # 此条目按 news 声明 coverage；要查公司概况请另起条目并设 scope: companies。
+    scope: news
+    # 密钥声明（同 parallel）：builder 内读 SELTZ_API_KEY；缺失时状态转 missing_key
+    required_env:
+    - SELTZ_API_KEY
+  you:
+    enabled: true
+    label: You.com搜索
+    cost_tier: api
+    qps: 3
+    priority: 12
+    period: month
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - general
+    - news
+    - english
+    - chinese
+    desc: You.com 网页+新闻搜索（时效性强，官方一手源，web/news 合并）
+    timeout: 12
+    canary_query: OpenAI latest news
+    type: you
+    # 密钥声明（同 parallel）：builder 内读 YDC_API_KEY；此前未声明导致
+    # 状态误报 ready，实际调用恒定返回 "YDC_API_KEY 未设置"。
+    required_env:
+    - YDC_API_KEY
+  eastmoney:
+    enabled: true
+    label: 东财金融
+    cost_tier: free
+    qps: 1
+    priority: 3
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    - stock
+    - fund
+    desc: 东方财富，金融数据首选
+    timeout: 12
+    type: eastmoney
+  em_miaoxiang:
+    enabled: true
+    label: 东财妙想
+    cost_tier: free
+    qps: 1
+    priority: 2
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    desc: 东财妙想搜索（官方研报/公告/政策，需 EASTMONEY_APIKEY）
+    timeout: 12
+    type: em_miaoxiang
+  cninfo:
+    enabled: true
+    label: 巨潮资讯
+    cost_tier: free
+    qps: 2
+    priority: 3
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    desc: 巨潮资讯网官方公告（A股公告第一官方源，免认证）
+    timeout: 12
+    type: cninfo
+  sina_quote:
+    enabled: true
+    label: 新浪行情
+    cost_tier: free
+    qps: 2
+    priority: 3
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - stock
+    - finance
+    desc: 新浪实时行情快照（现价/涨跌/成交量，免认证）
+    timeout: 8
+    type: sina_quote
+  fx_rate:
+    enabled: true
+    label: 实时汇率
+    cost_tier: free
+    qps: 2
+    priority: 3
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    desc: 实时汇率（open.er-api.com 免认证）
+    timeout: 10
+    type: fx_rate
+  tencent_quote:
+    enabled: true
+    label: 腾讯行情
+    cost_tier: free
+    qps: 2
+    priority: 4
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    desc: 腾讯实时行情（qt.gtimg.cn 免认证，含换手率/市盈率/五档）
+    timeout: 8
+    type: tencent_quote
+  em_flow:
+    enabled: true
+    label: 东财资金流
+    cost_tier: free
+    qps: 2
+    priority: 5
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    desc: 东财资金流向（个股主力/北向/板块，push2.eastmoney.com 免认证）
+    timeout: 8
+    type: em_flow
+  worldbank:
+    enabled: true
+    label: 世界银行开放数据
+    cost_tier: free
+    qps: 2
+    priority: 6
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    - macro
+    desc: 世界银行宏观指标（GDP/通胀/失业/人口，api.worldbank.org 免认证）
+    timeout: 12
+    type: worldbank
+  nbs_stats:
+    enabled: false
+    disabled_reason: "上游 data.stats.gov.cn 站点被 WAF 拦截（403）且 V2 API 端点全 404（2026-09-30 实测），取不到数据；重开条件：统计站恢复可用接口，或改走 ego-browser 浏览器通道"
+    label: 国家统计局
+    cost_tier: free
+    qps: 2
+    priority: 6
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    - macro
+    desc: 国家统计局分省/全国宏观数据（GDP/CPI/PPI/人口，data.stats.gov.cn V2 免认证）
+    timeout: 12
+    type: nbs_stats
+  pubchem:
+    enabled: true
+    label: PubChem/ChEMBL 化合物
+    cost_tier: free
+    qps: 3
+    priority: 12
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - science
+    - chem
+    desc: 化学/药学化合物检索（分子式/分子量/IUPAC/SMILES，pubchem.ncbi.nlm.nih.gov 免认证）
+    timeout: 12
+    type: pubchem
+  eurostat:
+    enabled: true
+    label: Eurostat 欧盟统计
+    cost_tier: free
+    qps: 2
+    priority: 7
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - macro
+    desc: 欧盟统计局宏观数据（EU 国家 GDP/人均GDP/失业率/人口，ec.europa.eu SDMX 免认证）
+    timeout: 15
+    type: eurostat
+  gbif:
+    enabled: true
+    label: GBIF 物种
+    cost_tier: free
+    qps: 3
+    priority: 12
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - science
+    - biology
+    desc: 全球生物多样性物种检索（学名/俗名，api.gbif.org 免认证）
+    timeout: 12
+    type: gbif
+  rfc_editor:
+    enabled: true
+    label: RFC/互联网标准
+    cost_tier: free
+    qps: 3
+    priority: 12
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - tech
+    - standards
+    desc: RFC/互联网标准文档检索（datatracker.ietf.org 免认证）
+    timeout: 15
+    type: rfc_editor
+  uniprot:
+    enabled: true
+    label: UniProt 蛋白质
+    cost_tier: free
+    qps: 3
+    priority: 12
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - science
+    - biology
+    - bio
+    desc: UniProt 蛋白质/基因组检索（rest.uniprot.org 免认证）
+    timeout: 12
+    type: uniprot
+  rcsb_pdb:
+    enabled: true
+    label: RCSB PDB 结构
+    cost_tier: free
+    qps: 2
+    priority: 12
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - science
+    - biology
+    desc: RCSB PDB 蛋白质结构检索（search.rcsb.org v2 免认证）
+    timeout: 15
+    type: rcsb_pdb
+  courtlistener:
+    enabled: true
+    label: CourtListener 判例
+    cost_tier: free
+    qps: 1
+    priority: 12
+    period: minute
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - law
+    - legal
+    desc: CourtListener 美国判例全文检索（匿名可用，2026-05 起约 5 次/分限额）
+    timeout: 12
+    type: courtlistener
+  gutenberg:
+    enabled: true
+    label: Project Gutenberg
+    cost_tier: free
+    qps: 2
+    priority: 10
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - books
+    - literature
+    desc: Project Gutenberg 公版书全文检索（gutendex.com 免认证）
+    timeout: 15
+    type: gutenberg
+  wayback_cdx:
+    enabled: true
+    label: Wayback CDX 快照
+    cost_tier: free
+    qps: 2
+    priority: 15
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - archive
+    - web
+    desc: Wayback Machine CDX 历史快照检索（web.archive.org 免认证）
+    timeout: 10
+    type: wayback_cdx
+  usgs:
+    enabled: true
+    label: USGS 地震
+    cost_tier: free
+    qps: 2
+    priority: 12
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - science
+    - geo
+    desc: USGS 地震目录（最近 30 天 M2.5+，earthquake.usgs.gov 免认证）
+    timeout: 12
+    type: usgs
+  nasa_cmr:
+    enabled: true
+    label: NASA CMR 地球数据
+    cost_tier: free
+    qps: 2
+    priority: 12
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - science
+    - earth
+    desc: NASA CMR 地球科学数据目录（MODIS/遥感，cmr.earthdata.nasa.gov 免认证）
+    timeout: 12
+    type: nasa_cmr
+  v2ex:
+    enabled: true
+    label: V2EX
+    cost_tier: free
+    qps: 3
+    priority: 19
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - tech
+    - community
+    - discussion
+    desc: V2EX（中文技术社区，官方 API 候选池 + 本地相关性过滤）
+    # 准入校验用查询：官方 API 无搜索端点，本引擎是「热帖池 + 相关性过滤」，
+    # 通用技术查询（Python/kubernetes）在当期热帖里大概率无对应主题，
+    # 会被误判为「空结果 fail」。Apple 属 V2EX 高频话题，可稳定命中。
+    canary_query: Apple
+    # 质量基准查询集：同上原因，本引擎适用「社区高频话题」而非通用技术词。
+    # 声明后准入用本集评估，避免把「检索模式不匹配」误判为引擎质量差。
+    quality_queries:
+    - id: v2ex_apple
+      query: Apple
+      category: community
+    - id: v2ex_ai
+      query: AI
+      category: community
+    - id: v2ex_dev
+      query: 程序员
+      category: community
+    timeout: 10
+    type: v2ex
+  google_scholar:
+    enabled: true
+    label: GoogleScholar
+    cost_tier: free
+    qps: 2
+    priority: 18
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - academic
+    - paper
+    - research
+    desc: Google Scholar（学术论文搜索，HTTP 页面解析）
+    timeout: 12
+    type: google_scholar
+  hackernews:
+    enabled: true
+    label: HackerNews
+    cost_tier: free
+    qps: 5
+    priority: 16
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - tech
+    - news
+    - discussion
+    - english
+    desc: Hacker News（Algolia API，科技新闻+讨论）
+    timeout: 8
+    type: hackernews
+  marginalia:
+    enabled: true
+    label: Marginalia 独立索引
+    cost_tier: free
+    family: web_general
+    qps: 2
+    priority: 40
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - web
+    - longtail
+    - indie
+    - english
+    desc: Marginalia 独立爬虫索引（非大厂代理，专挖长尾非商业页面，JSON 免认证）
+    timeout: 10
+    type: marginalia
+  wiby:
+    enabled: true
+    label: Wiby 手工网页索引
+    cost_tier: free
+    family: web_general
+    qps: 2
+    priority: 41
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - web
+    - longtail
+    - classic
+    - english
+    desc: Wiby 老式手工网页索引（专收非商业化页面，JSON 免认证）
+    timeout: 10
+    type: wiby
+
+
+  searchmysite:
+    enabled: true
+    label: SearchMySite 个人站索引
+    cost_tier: free
+    family: web_general
+    qps: 2
+    priority: 55
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - web
+    - indie
+    - blog
+    - english
+    desc: 人工审核准入的个人独立站索引（非商业博客，HTML 解析）
+    timeout: 12
+    type: searchmysite
+  lieu:
+    enabled: true
+    label: Lieu webring 搜索
+    cost_tier: free
+    family: web_general
+    qps: 2
+    priority: 56
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - web
+    - indie
+    - webring
+    - english
+    desc: webring 专用搜索（只索引加入 webring 的小众站点，HTML 解析）
+    timeout: 12
+    type: lieu
+  opensky:
+    enabled: true
+    label: OpenSky 实时航班
+    cost_tier: free
+    family: structured_card
+    qps: 2
+    priority: 57
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - flight
+    - realtime
+    - aviation
+    desc: 全球 ADS-B 实时航班（主要都会区 bbox，免 key）
+    timeout: 12
+    type: opensky
+  electricity_maps:
+    enabled: true
+    label: Electricity Maps 电网碳强度
+    cost_tier: free
+    family: misc_vertical
+    qps: 2
+    priority: 58
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - energy
+    - carbon
+    - environment
+    desc: 全球电网分区目录（zones 免 key）
+    timeout: 12
+    type: electricity_maps
+  usda:
+    enabled: true
+    label: USDA 营养成分库
+    cost_tier: free
+    family: science_bio
+    qps: 2
+    priority: 59
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - food
+    - nutrition
+    - health
+    desc: 美国农业部食品营养成分（官方 DEMO_KEY）
+    timeout: 12
+    type: usda
+  tatoeba:
+    enabled: true
+    label: Tatoeba 双语例句
+    cost_tier: free
+    family: knowledge
+    qps: 2
+    priority: 60
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - language
+    - translation
+    - sentence
+    desc: 400+ 语言对真实句子语料（翻译/语言学习）
+    timeout: 12
+    type: tatoeba
+  figshare:
+    enabled: true
+    label: Figshare 科研数据集
+    cost_tier: free
+    family: academic
+    qps: 2
+    priority: 61
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - academic
+    - dataset
+    - research
+    desc: 科研数据集检索（论文/数据/图表）
+    timeout: 12
+    type: figshare
+  tencent_kline:
+    enabled: true
+    label: 腾讯 K 线
+    cost_tier: free
+    family: finance_market
+    qps: 2
+    priority: 62
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - stock
+    - kline
+    - chinese
+    - chart
+    desc: 腾讯财经前复权日 K 线（A股+港股+美股）
+    timeout: 10
+    type: tencent_kline
+  qq_music:
+    enabled: true
+    label: QQ 音乐搜索
+    cost_tier: free
+    family: media_book
+    qps: 2
+    priority: 63
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - music
+    - song
+    - chinese
+    desc: QQ 音乐曲库搜索（歌手/歌曲/专辑）
+    timeout: 10
+    type: qq_music
+  gov_policy:
+    type: http
+    enabled: true
+    label: 中国政府网政策库
+    cost_tier: free
+    family: legal
+    qps: 2
+    priority: 42
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - policy
+    - gov
+    - chinese
+    desc: 中国政府网政策文件库（国务院文件，带发布日期）
+    format: json
+    method: GET
+    query_param: q
+    url: https://sousuo.www.gov.cn/search-gov/data
+    extra_params:
+      t: zhengcelibrary_gw
+      p: '1'
+      n: '{n}'
+    timeout: 10
+    output_map:
+      items: searchVO.listVO
+      item_title: title
+      item_url: url
+      item_summary: summary
+      item_published_at: pubtimeStr
+  qiita:
+    type: http
+    enabled: true
+    label: Qiita 日本技术社区
+    cost_tier: free
+    family: social
+    qps: 2
+    priority: 43
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - tech
+    - japanese
+    - community
+    desc: Qiita 日本最大技术社区（匿名 60 req/h）
+    format: json
+    method: GET
+    query_param: query
+    url: https://qiita.com/api/v2/items
+    extra_params:
+      per_page: '{n}'
+    timeout: 10
+    output_map:
+      items: .
+      item_title: title
+      item_url: url
+      item_summary: body
+  fr_opendata:
+    type: http
+    enabled: true
+    label: 法国政府开放数据
+    cost_tier: free
+    family: misc_vertical
+    qps: 2
+    priority: 44
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - opendata
+    - french
+    desc: 法国政府开放数据目录（data.gouv.fr）
+    format: json
+    method: GET
+    query_param: q
+    url: https://www.data.gouv.fr/api/1/datasets
+    extra_params:
+      page_size: '{n}'
+    timeout: 10
+    output_map:
+      items: data
+      item_title: title
+      item_url: url
+      item_summary: description
+      url_template: https://www.data.gouv.fr/fr/datasets/{id}/
+  cnii:
+    enabled: true
+    label: CiNii Research 日文学术
+    cost_tier: free
+    family: academic
+    qps: 2
+    priority: 45
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - academic
+    - japanese
+    desc: 日本国立情报学研究所学术总库（论文/博士论文/科研项目，JSON-LD）
+    timeout: 12
+    type: cnii
+  ndl:
+    enabled: true
+    label: NDL 日本国立国会图书馆
+    cost_tier: free
+    family: knowledge
+    qps: 2
+    priority: 46
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - books
+    - japanese
+    - bibliography
+    desc: 全日本出版物书目总汇（OpenSearch RSS）
+    timeout: 12
+    type: ndl
+  kor_law:
+    enabled: true
+    label: 韩国判例库
+    cost_tier: free
+    family: legal
+    qps: 2
+    priority: 47
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - legal
+    - korean
+    - case
+    desc: 韩国国家法令信息中心判例全文检索（官方公开 demo 账号，韩文 XML）
+    timeout: 12
+    type: kor_law
+  hatena_bookmark:
+    enabled: true
+    label: Hatena Bookmark 日本书签
+    cost_tier: free
+    family: social
+    qps: 2
+    priority: 48
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - tech
+    - japanese
+    - bookmark
+    - trending
+    desc: 日本技术圈书签搜索（RDF RSS，带收藏日期）
+    # 热榜/榜单型源按设计忽略查询词，相关性判据不适用（标准不降，只是问对问题）
+    relevance_check: false
+    timeout: 12
+    type: hatena_bookmark
+  dnb:
+    enabled: true
+    label: DNB 德国国家图书馆
+    cost_tier: free
+    family: knowledge
+    qps: 2
+    priority: 49
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - books
+    - german
+    - bibliography
+    desc: 德语出版物最全书目（SRU/RDF XML）
+    timeout: 12
+    type: dnb
+  doaj:
+    enabled: true
+    label: DOAJ 开放获取期刊
+    cost_tier: free
+    family: academic
+    qps: 2
+    priority: 50
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - academic
+    - open_access
+    - global
+    desc: 开放获取期刊全球总库（80+ 语种，元数据统一英文）
+    timeout: 12
+    type: doaj
+  europeana:
+    enabled: false
+    disabled_reason: 72fd95a 源治理轮批量停用；官方 demo key 限额严、欧洲文化遗产覆盖窄，重开需自备 key 并实测
+    label: Europeana 欧洲文化遗产
+    cost_tier: free
+    family: knowledge
+    qps: 2
+    priority: 51
+    note: 官方 demo key (api2demo) 已失效 401；上游提供新 key 前禁用，避免路由选中空转
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - culture
+    - europe
+    - heritage
+    desc: 欧洲 27 国文化遗产聚合（官方公开 demo key）
+    timeout: 12
+    type: europeana
+  hal:
+    enabled: true
+    label: HAL 法国学术仓储
+    cost_tier: free
+    family: academic
+    qps: 2
+    priority: 52
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - academic
+    - french
+    desc: 法国全国科研机构开放仓储（Solr JSON）
+    timeout: 12
+    type: hal
+  eu_opendata:
+    enabled: true
+    label: EU Open Data Portal
+    cost_tier: free
+    family: misc_vertical
+    qps: 2
+    priority: 53
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - opendata
+    - europe
+    desc: 欧盟开放数据目录（24 语言元数据）
+    timeout: 12
+    type: eu_opendata
+  open_meteo:
+    enabled: true
+    label: Open-Meteo 全球天气
+    cost_tier: free
+    family: structured_card
+    qps: 2
+    priority: 54
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - weather
+    - global
+    - forecast
+    desc: 全球天气（城市/地名 → 坐标 → 当前天气，免认证）
+    timeout: 12
+    type: open_meteo
+  stackoverflow:
+    enabled: true
+    label: StackOverflow
+    cost_tier: free
+    qps: 3
+    priority: 17
+    limit: 300
+    period: day
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - code
+    - programming
+    - qa
+    - english
+    desc: Stack Overflow（Stack Exchange API，编程问答）
+    timeout: 8
+    type: stackoverflow
+  ths_hot:
+    enabled: true
+    label: 同花顺热点
+    cost_tier: free
+    qps: 2
+    priority: 20
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - stock
+    - hot
+    - theme
+    desc: 同花顺热点（当日强势股+题材归因，独家能力）
+    # 热榜/榜单型源按设计忽略查询词，相关性判据不适用（标准不降，只是问对问题）
+    relevance_check: false
+    timeout: 10
+    type: ths_hot
+  cls_telegraph:
+    enabled: true
+    label: 财联社电报
+    cost_tier: free
+    qps: 2
+    priority: 21
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - news
+    - telegraph
+    - realtime
+    desc: 财联社电报（全市场实时快讯，v1 API+本地签名零key）
+    # 快讯流数据源：回答的是电报列表而非与查询词面匹配的文档（同热榜类豁免）
+    relevance_check: false
+    timeout: 10
+    type: cls_telegraph
+  em_global_news:
+    enabled: true
+    label: 东财全球资讯
+    cost_tier: free
+    qps: 2
+    priority: 22
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - news
+    - global
+    - finance
+    desc: 东财全球资讯（7×24 财经快讯）
+    timeout: 10
+    type: em_global_news
+  felo:
+    body:
+      query: '{query}'
+    enabled: false
+    disabled_reason: 72fd95a 源治理轮批量停用；需 API key 且通用网页能力与 anysearch/bocha 重叠，重开前需实测对比
+    label: Felo AI搜索
+    cost_tier: paid
+    qps: 1
+    priority: 8
+    period: second
+    cost_per_call: 0.0
+    cost_unit: usd
+    coverage:
+    - general
+    - tech
+    desc: Felo AI 搜索 API
+    headers:
+      Accept: application/json
+      Authorization: Bearer {FELO_API_KEY}
+      Content-Type: application/json
+      User-Agent: unified-search/1.0.1
+    method: POST
+    timeout: 15
+    type: http
+    url: https://openapi.felo.ai/v2/chat
+  github:
+    enabled: true
+    label: GitHub
+    cost_tier: free
+    qps: 5
+    priority: 11
+    limit: 1000
+    period: day
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - code
+    desc: GitHub 代码搜索 API
+    extra_params:
+      per_page: '{n}'
+    format: json
+    headers:
+      Accept: application/vnd.github.v3+json
+      Authorization: token {GITHUB_TOKEN}
+      User-Agent: unified-search
+    method: GET
+    query_param: q
+    timeout: 10
+    type: github
+    url: https://api.github.com/search/repositories
+  metaso:
+    body:
+      q: '{query}'
+      scope: webpage
+      size: 20
+    enabled: true
+    label: 秘塔
+    cost_tier: low
+    coverage:
+    - chinese
+    - general
+    desc: 秘塔搜索 API（中文 AI 搜索）
+    headers:
+      Authorization: Bearer {METASO_API_KEY}
+      Content-Type: application/json
+    method: POST
+    timeout: 15
+    type: http
+    url: https://metaso.cn/api/v1/search
+  openalex:
+    enabled: true
+    label: OpenAlex
+    cost_tier: free
+    qps: 2
+    priority: 39
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - academic
+    desc: OpenAlex 2.5亿+论文索引（免认证，礼貌池 mailto）
+    extra_params:
+      mailto: unified-search@local
+      per_page: '{n}'
+    method: GET
+    query_param: search
+    timeout: 12
+    type: http
+    url: https://api.openalex.org/works
+    output_map:
+      items: results
+      item_title: title
+      item_url: id
+      item_summary: publication_year
+    headers:
+      User-Agent: argo-search/2.5 (mailto:unified-search@local)
+  searxng:
+    enabled: false
+    disabled_reason: 已用内嵌本地引擎替代外挂 SearXNG 主路径（自包含部署，少一个外部依赖）；重开需自备 SearXNG 实例并把 ARGO_SEARXNG_URL 指向它
+    label: SearXNG
+    cost_tier: free
+    coverage:
+    - general
+    desc: SearXNG 直连（已废弃，由 T3 替代）
+    format: json
+    method: GET
+    query_param: q
+    timeout: 10
+    type: http
+    # 外挂实例地址随设备而异（主机 / 端口 / 是否 Docker 各不同），写死本机端口
+    # 会在别人机器上静默指向一个不存在的服务——与 gdelt 那处硬编码代理同类。
+    # 走引擎 spec 既有的 {VAR} 占位符（engines_base._resolve 经 engine_env 解析，
+    # os.environ 优先 + env 文件保底）：未配置时该源不可用，不会假装能用。
+    url: "{SEARXNG_URL}"
+  semantic_scholar:
+    enabled: true
+    label: Semantic Scholar
+    cost_tier: free
+    qps: 2
+    priority: 10
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - academic
+    desc: Semantic Scholar API（备选）
+    format: json
+    method: GET
+    query_param: query
+    timeout: 10
+    type: http
+    url: https://api.semanticscholar.org/graph/v1/paper/search
+  tavily:
+    body:
+      api_key: '{TAVILY_API_KEY}'
+      max_results: '{n}'
+      query: '{query}'
+      search_depth: basic
+      topic: general
+      include_answer: basic
+    enabled: true
+    label: Tavily
+    cost_tier: api
+    qps: 1.67
+    priority: 5
+    limit: 1000
+    period: month
+    cost_per_call: 0.001
+    cost_unit: usd
+    coverage:
+    - general
+    desc: Tavily AI 搜索 API（免费层 1000 次/月，超出按美元计费；与 exa 同为 api 档）
+    headers:
+      Content-Type: application/json
+    method: POST
+    timeout: 10
+    type: http
+    url: https://api.tavily.com/search
+  uapi:
+    qps: 2
+    body:
+      count: '{n}'
+      query: '{query}'
+    # 2026-09-07 复测：端点存活、结构化返回（score/publish_time）、历史 521 次 0% 错误，重新启用
+    enabled: true
+    label: UAPI
+    cost_tier: free
+    coverage:
+    - general
+    desc: UAPI 聚合搜索
+    headers:
+      Content-Type: application/json
+    method: POST
+    timeout: 8
+    type: http
+    url: https://uapis.cn/api/v1/search/aggregate
+  wikipedia:
+    enabled: true
+    label: Wikipedia
+    cost_tier: free
+    qps: 10
+    priority: 12
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - wiki
+    - factual
+    desc: Wikipedia API（T2 替代）
+    extra_params:
+      action: query
+      format: json
+      list: search
+      srlimit: '{n}'
+    output_map:
+      items: query.search
+      item_title: title
+      item_url: title
+      item_summary: snippet
+      url_template: https://en.wikipedia.org/wiki/{title}
+    format: json
+    headers:
+      User-Agent: argo-search/1.0
+    method: GET
+    query_param: srsearch
+    timeout: 8
+    type: http
+    url: https://en.wikipedia.org/w/api.php
+  wolframalpha:
+    enabled: false
+    disabled_reason: 72fd95a 源治理轮批量停用；需 APPID，计算类查询占比低，重开前需实测对比
+    label: WolframAlpha
+    cost_tier: free
+    coverage:
+    - factual
+    - math
+    desc: WolframAlpha 计算知识引擎
+    extra_params:
+      appid: '{WOLFRAM_APPID}'
+      output: json
+    format: json
+    method: GET
+    query_param: input
+    timeout: 10
+    type: http
+    url: https://api.wolframalpha.com/v2/query
+  zhihu:
+    enabled: true
+    label: 知乎
+    cost_tier: free
+    qps: 2
+    priority: 4
+    limit: 5000
+    period: day
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - review
+    - opinion
+    desc: 知乎搜索，中文观点/评测
+    format: json
+    headers:
+      Authorization: Bearer {ZHIHU_ACCESS_SECRET}
+      Content-Type: application/json
+      X-Request-Timestamp: '{TIMESTAMP}'
+    method: GET
+    query_param: Query
+    extra_params:
+      Count: '{n}'
+    output_map:
+      items: Data.Items
+      item_title: Title
+      item_url: Url
+      item_summary: ContentText
+      item_source: AuthorName
+    timeout: 10
+    type: http
+    url: https://developer.zhihu.com/api/v1/content/zhihu_search
+  wechat_sogou:
+    type: wechat_sogou
+    enabled: true
+    label: 搜狗微信搜索
+    cost_tier: free
+    qps: 2
+    priority: 5
+    coverage:
+    - chinese
+    - wechat
+    - article
+    desc: 搜狗微信搜索引擎（公众号文章，免登录，中间链自动解析为微信真实链接可引用；fast 跳过解析）
+    timeout: 10
+  twitter:
+    qps: 2
+    type: cli
+    # timeout 声明（2026-10-21 改道后核查）：主通道改为 scripts/x_search.py
+    # （ego-browser，复用已登录的 X 会话），实测 3.1s 返回 3 条。
+    # 内含浏览器首屏等待，故给 20s 上限；dispatch 仍按整轮预算截断，
+    # 不会因为这一源拖垮整次搜索。
+    timeout: 20
+    label: Twitter/X
+    enabled: true
+    cost_tier: free
+    # 覆盖标签决定路由：X 是社交/英文语料，不是通用网页源。
+    # 此前缺省为 [general]，社交意图选不到它、通用意图反而可能被它拖慢。
+    coverage:
+    - social
+    - english
+    canary_query: OpenAI
+    cmd:
+    - python3
+    - scripts/x_search.py
+    search_args:
+    - '{query}'
+    - -n
+    - '{n}'
+    - --json
+    env: {}
+    # 通道变更（2026-10-21）：旧脚本 twitter_engine.py 的三个通道当时全失效——
+    # FxTwitter /2/search 上游已停用、nitter 公共实例实测零结果、tw CLI 未装，
+    # 强制调用 6s 超时且结果为空。x_search.py 是仓库内既有的可用替代，
+    # 且支持 X 原生布尔语法（from:/-is:retweet/lang:），比旧通道更准。
+    # ego-browser 缺失只影响该源本身（显式调用报错），不阻断路由，故标 optional。
+    requires:
+    - bin: ego-browser
+      optional: true
+      fix: 安装 ego-browser（Ego Lite）并登录 X；缺失时该源跳过，单条推文仍可走 `argo tweet`
+    desc: X/Twitter 关键词搜索（ego-browser 通道，原生布尔语法 from:/-is:retweet/lang:）
+  reddit:
+    # 2026-10 实测：无 key JSON/RSS 端点按 IP「一次一发」，首次 200 后立即
+    # 连续 429（bot 与浏览器 UA 无差别，Cloudflare 网关策略）。限流收紧到
+    # 分钟级防整池烧配额；引擎内部不再重试（429 重试必然再 429），故不声明
+    # timeout、保留外层重试兜底——与 xiaohongshu 同判，
+    # 见 tests/test_timeout_declaration_policy.py 三分策略。
+    qps: 1
+    period: minute
+    type: cli
+    label: Reddit
+    enabled: true
+    cost_tier: free
+    cmd:
+    - python3
+    - scripts/social_engines/reddit_engine.py
+    search_args:
+    - search
+    - '{query}'
+    - -n
+    - '{n}'
+    env: {}
+    # 降级链：先试 rdt CLI，失败/缺失时回落 Reddit 公开 JSON API。
+    # 因此 rdt 声明为 optional——缺了只降级，不算引擎故障（不报 missing_dep）。
+    requires:
+    - bin: rdt
+      optional: true
+      fix: 可选增强：安装 rdt CLI 以获得更稳定的 Reddit 检索；未安装时自动回落公开 JSON API
+  local_bing:
+    type: html
+    enabled: true
+    label: Bing本地
+    cost_tier: free
+    qps: 5
+    priority: 20
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    url: https://www.bing.com/search
+    query_param: q
+    extra_params:
+      setlang: zh-Hans
+      mkt: zh-CN
+    timeout: 8
+  local_baidu:
+    type: html
+    enabled: true
+    label: 百度本地
+    cost_tier: free
+    qps: 3
+    # 风控按突发触发：连发即降级（真 SERP→稀页→壳页）。2s 最小间隔实测稳定
+    min_interval_ms: 2000
+    # 2026-09-26 升级实测：密集调用后本 IP 对 Python 原生 TLS 指纹整档降级为
+    # 壳页（1438B），同刻 chrome131/safari184 仿冒 17/12 条——按 ClientHello
+    # 拦截。tls_impersonate 声明仿冒档，firefox135 同刻被杀故不入列
+    tls_impersonate: [chrome131, safari184]
+    priority: 26
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    url: https://www.baidu.com/s
+    query_param: wd
+    extra_params:
+      ie: utf-8
+    # 2026-09-26 实测：无 Cookie 首刷可出结果，随后被风控逐级降级（947KB 真
+    # SERP → 632KB 稀页 → 1438B 壳页）。带 BAIDUID 后稳定出结果——值本身
+    # 不敏感（随机 hex 即可），要求只是跨请求一致；但固定写死值会被关联拉黑
+    # （实测同一值密集调用后整值作废），故用 {UUID}：每次进程启动新身份、
+    # 进程内跨请求一致，配合 2s 最小间隔长期稳定。
+    headers:
+      User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+      Cookie: BAIDUID={UUID}:FG=1
+      Accept-Language: zh-CN,zh;q=0.9
+    timeout: 8
+  local_sogou:
+    type: html
+    enabled: true
+    label: 搜狗本地
+    cost_tier: free
+    qps: 3
+    priority: 27
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    url: https://www.sogou.com/web
+    query_param: query
+    # 结果链接走 sogou.com/link 跳转壳：同 baidu，须解析才有产出
+    resolve_redirects: true
+    timeout: 8
+  local_arxiv:
+    type: http
+    enabled: true
+    label: arXiv本地
+    cost_tier: free
+    qps: 1
+    priority: 28
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    format: xml
+    method: GET
+    query_param: search_query
+    extra_params:
+      start: 0
+      max_results: '{n}'
+    timeout: 15
+    url: http://export.arxiv.org/api/query
+  local_pubmed:
+    # 两段式自定义 builder（esearch 取 PMID → esummary 取标题/期刊/日期/DOI）。
+    # 旧版是纯声明式 http spec，有两处结构性错误导致**静默返回 0 条**：
+    #   ① `format: json` 被 engines_base 当查询参数注入 URL，而 E-utilities
+    #      的 format 是输出格式参数且不接受 json —— 同一条 URL 加
+    #      `&format=json` 实测 HTTP 400、去掉 200；
+    #   ② output_map 的 items=esearchresult.idlist 是**字符串数组**，而
+    #      _make_field_parser 对非 dict 条目直接 continue，即便请求通了也
+    #      一条都解析不出来；且 esearch 只给 PMID，本就没有标题可填。
+    # 详见 engines_builders_batch9._build_pubmed_engine 文档串。
+    type: pubmed
+    enabled: true
+    label: PubMed本地
+    cost_tier: free
+    qps: 1
+    priority: 29
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    timeout: 12
+  local_crossref:
+    type: http
+    enabled: true
+    label: Crossref本地
+    cost_tier: free
+    qps: 2
+    priority: 30
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    format: json
+    method: GET
+    query_param: query
+    extra_params:
+      rows: '{n}'
+      mailto: unified-search@local
+    output_map:
+      items: message.items
+      item_title: title
+      item_url: URL
+      item_summary: abstract
+    timeout: 12
+    url: https://api.crossref.org/works
+  local_semantic_scholar:
+    type: http
+    enabled: true
+    label: Semantic Scholar本地
+    cost_tier: free
+    qps: 2
+    priority: 31
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    format: json
+    method: GET
+    query_param: query
+    extra_params:
+      limit: '{n}'
+      fields: title,abstract,url
+    output_map:
+      items: data
+      item_title: title
+      item_url: url
+      item_summary: abstract
+    timeout: 12
+    url: https://api.semanticscholar.org/graph/v1/paper/search
+  local_bing_news:
+    type: http
+    enabled: true
+    label: Bing News本地
+    cost_tier: free
+    qps: 3
+    priority: 32
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    format: xml
+    method: GET
+    query_param: q
+    extra_params:
+      format: rss
+    timeout: 8
+    url: https://www.bing.com/news/search
+  local_google_news:
+    type: http
+    enabled: true
+    label: Google News本地
+    cost_tier: free
+    qps: 3
+    priority: 33
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    format: xml
+    method: GET
+    query_param: q
+    timeout: 8
+    url: https://news.google.com/rss/search
+  local_github:
+    type: http
+    enabled: true
+    label: GitHub本地
+    cost_tier: free
+    qps: 5
+    priority: 35
+    limit: 1000
+    period: day
+    cost_per_call: 0.0
+    cost_unit: free
+    format: json
+    method: GET
+    query_param: q
+    extra_params:
+      per_page: '{n}'
+    headers:
+      Accept: application/vnd.github.v3+json
+      User-Agent: argo-search/2.1
+    output_map:
+      items: items
+      item_title: full_name
+      item_url: html_url
+      item_summary: description
+      item_published_at: created_at
+    timeout: 10
+    url: https://api.github.com/search/repositories
+  local_stackoverflow:
+    type: http
+    enabled: true
+    label: StackOverflow本地
+    cost_tier: free
+    qps: 5
+    priority: 36
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    format: json
+    method: GET
+    query_param: q
+    extra_params:
+      site: stackoverflow
+      pagesize: '{n}'
+      order: desc
+      sort: relevance
+    output_map:
+      items: items
+      item_title: title
+      item_url: link
+      item_summary: excerpt
+      item_published_at: creation_date
+    timeout: 10
+    url: https://api.stackexchange.com/2.3/search/advanced
+  local_gitlab:
+    type: http
+    enabled: true
+    label: GitLab本地
+    cost_tier: free
+    qps: 3
+    priority: 37
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    format: json
+    method: GET
+    query_param: search
+    extra_params:
+      per_page: '{n}'
+      scope: projects
+    output_map:
+      items: .
+      item_title: name_with_namespace
+      item_url: web_url
+      item_summary: description
+    timeout: 10
+    url: https://gitlab.com/api/v4/search
+  local_npm:
+    type: http
+    enabled: true
+    label: NPM本地
+    cost_tier: free
+    qps: 5
+    priority: 38
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    format: json
+    method: GET
+    query_param: text
+    extra_params:
+      size: '{n}'
+    output_map:
+      items: objects
+      item_title: package.name
+      item_url: package.links.npm
+      item_summary: package.description
+      # 与 npm 引擎保持字段一致：同一 URL 走两条路径时结果形状不应有差别
+      item_published_at: package.date
+      item_upstream: package.links.homepage
+    timeout: 8
+    url: https://registry.npmjs.org/-/v1/search
+  local_wikipedia:
+    type: http
+    enabled: true
+    label: Wikipedia本地
+    cost_tier: free
+    qps: 10
+    priority: 39
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    format: json
+    method: GET
+    query_param: srsearch
+    extra_params:
+      action: query
+      list: search
+      format: json
+      srlimit: '{n}'
+    output_map:
+      items: query.search
+      item_title: title
+      item_url: title
+      item_summary: snippet
+      url_template: https://en.wikipedia.org/wiki/{title}
+    timeout: 8
+    url: https://en.wikipedia.org/w/api.php
+  local_wiktionary:
+    type: http
+    enabled: true
+    label: Wiktionary本地
+    cost_tier: free
+    qps: 5
+    priority: 40
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    format: json
+    method: GET
+    query_param: srsearch
+    extra_params:
+      action: query
+      list: search
+      format: json
+      srlimit: '{n}'
+    output_map:
+      items: query.search
+      item_title: title
+      item_url: title
+      item_summary: snippet
+      url_template: https://en.wiktionary.org/wiki/{title}
+    timeout: 8
+    url: https://en.wiktionary.org/w/api.php
+  local_wikiquote:
+    type: http
+    enabled: true
+    label: Wikiquote本地
+    cost_tier: free
+    qps: 5
+    priority: 41
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    format: json
+    method: GET
+    query_param: srsearch
+    extra_params:
+      action: query
+      list: search
+      format: json
+      srlimit: '{n}'
+    output_map:
+      items: query.search
+      item_title: title
+      item_url: title
+      item_summary: snippet
+      url_template: https://en.wikiquote.org/wiki/{title}
+    timeout: 8
+    url: https://en.wikiquote.org/w/api.php
+  local_imdb:
+    type: imdb
+    enabled: true
+    label: IMDb本地
+    cost_tier: free
+    family: media_book
+    qps: 3
+    priority: 42
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - film
+    - movie
+    - tv
+    desc: IMDb suggestion API（local-search 垂直别名，与 imdb 同源）
+    timeout: 8
+  local_goodreads:
+    type: html
+    enabled: false
+    disabled_reason: 72fd95a 源治理轮批量停用；本地 HTML 源结构不稳定、图书查询占比低，重开前需实测
+    label: Goodreads本地
+    cost_tier: free
+    qps: 2
+    priority: 43
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    url: https://www.goodreads.com/search
+    query_param: q
+    extra_params:
+      search_type: books
+    timeout: 10
+  local_openstreetmap:
+    type: http
+    enabled: true
+    label: OpenStreetMap本地
+    cost_tier: free
+    family: science_geo
+    qps: 1
+    priority: 44
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - geo
+    - places
+    - map
+    desc: Nominatim 地理编码/地点搜索（OSM，免认证，须带 User-Agent）
+    # 2026-09-07：显式 6s——Nominatim 在部分网络不可达/超慢，主源位吃满
+    # 调用方默认 10s 是 geo 案 12.4s 拖尾的主因；健康网络下 OSM 1-2s 内返回
+    timeout: 6
+    format: json
+    method: GET
+    query_param: q
+    headers:
+      User-Agent: argo-search/2.6 (unified-search@local)
+      Accept: application/json
+      Accept-Language: zh-CN,zh;q=0.9,en;q=0.8
+    extra_params:
+      format: json
+      limit: '{n}'
+    output_map:
+      items: .
+      item_title: display_name
+      item_url: osm_id
+      item_summary: type
+      url_template: https://www.openstreetmap.org/{osm_type}/{osm_id}
+    url: https://nominatim.openstreetmap.org/search
+  xiaohongshu:
+    qps: 2
+    type: cli
+    label: 小红书
+    enabled: true
+    cost_tier: free
+    cmd:
+    - python3
+    - scripts/social_engines/xiaohongshu_engine.py
+    search_args:
+    - search
+    - '{query}'
+    - -n
+    - '{n}'
+    env: {}
+    # 不声明 timeout（2026-10-06 回归策略门禁）：本引擎内部无重试，声明 ≥8s
+    # 会按 search._engine_retries 约定关掉外层重试（execution.retry_count=1），
+    # 一次失败即弃、成功率下降。不声明时单次尝试吃 default_timeout=8s。
+    # 若将来脚本内加了重试，应同时声明 timeout 并更新 test_timeout_declaration_policy 分组。
+    # 后端依赖（实测：脚本内 subprocess 调 `xhs`，本机缺失时状态曾误报 ready，
+    # 调用后白等并静默返回 0 条）。另需 `xhs login` 取得登录态 cookie，
+    # 属运行时授权而非依赖——缺失时结果为空并带 login_state 标记。
+    requires:
+    - bin: xhs
+      fix: 安装小红书 CLI（`npm i -g xiaohongshu-cli`，或见项目 README），随后执行 `xhs login` 完成登录
+  bilibili:
+    qps: 2
+    type: cli
+    # timeout 声明（2026-09-10 核查）：该引擎内部已有**广谱重试**
+    # （429 + URLError/OSError，最多 3 次带指数退避，见 _http_get_with_retry）。
+    # 按 search._engine_retries 约定，声明 ≥8s 即不再叠加引擎级重试——
+    # 否则内外两层重试叠乘（anysearch 曾因此跑出 31s）。
+    # 安全性：实测延迟 0.62s(稳定)，远低于 8s，不会截断正常请求。
+    timeout: 8
+    label: B站
+    enabled: true
+    cost_tier: free
+    cmd:
+    - python3
+    - scripts/social_engines/bilibili_engine.py
+    search_args:
+    - search
+    - '{query}'
+    - -n
+    - '{n}'
+    # 不带 --json 时引擎输出人读文本，通用解析只认 ### / URL / 摘要三行，
+    # social_meta（时长/UP 主/播放量）在解析前就不存在了。2026-10-27 实测：
+    # 补 --json 之前 envelope 里 13 条视频候选的元数据全为空。
+    - --json
+    # 时长条件由 engine_dispatch 按 decision 下发；引擎未收到时不追加参数。
+    filter_args:
+      min_duration:
+      - --min-duration
+      - '{min_duration}'
+      max_duration:
+      - --max-duration
+      - '{max_duration}'
+    env: {}
+  weibo:
+    qps: 2
+    type: cli
+    # timeout 声明（2026-09-10 核查）：该引擎内部已有**广谱重试**
+    # （429 + URLError/OSError，最多 3 次带指数退避，见 _http_get_with_retry）。
+    # 按 search._engine_retries 约定，声明 ≥8s 即不再叠加引擎级重试——
+    # 否则内外两层重试叠乘（anysearch 曾因此跑出 31s）。
+    # 安全性：实测延迟 0.40s，远低于 8s，不会截断正常请求。
+    timeout: 8
+    label: 微博
+    enabled: true
+    cost_tier: free
+    cmd:
+    - python3
+    - scripts/social_engines/weibo_engine.py
+    search_args:
+    - search
+    - '{query}'
+    - -n
+    - '{n}'
+    env: {}
+  itotii:
+    type: itotii
+    enabled: true
+    label: itotii梗百科
+    cost_tier: free
+    qps: 3
+    priority: 23
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - meme
+    - slang
+    - culture
+    desc: itotii 梗百科（中文流行语/网络梗溯源，WordPress REST，免认证）
+    timeout: 10
+  urban_dictionary:
+    type: http
+    enabled: true
+    label: Urban Dictionary
+    cost_tier: free
+    qps: 3
+    priority: 24
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - english
+    - slang
+    - meme
+    desc: Urban Dictionary（英文俚语定义与例句，官方 API）
+    format: json
+    method: GET
+    query_param: term
+    output_map:
+      items: list
+      item_title: word
+      item_url: permalink
+      item_summary: definition
+    timeout: 8
+    url: https://api.urbandictionary.com/v0/define
+  know_your_meme:
+    type: html
+    enabled: true
+    label: Know Your Meme
+    cost_tier: free
+    qps: 2
+    priority: 25
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - english
+    - meme
+    - culture
+    desc: Know Your Meme（英文 meme 词条溯源，HTML 解析）
+    url: https://knowyourmeme.com/search
+    query_param: q
+    timeout: 10
+  zh_wikipedia:
+    type: http
+    enabled: true
+    label: 中文维基百科
+    cost_tier: free
+    qps: 2
+    priority: 26
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - wiki
+    - factual
+    desc: 中文维基百科（MediaWiki API，与 en.wikipedia 同构）
+    format: json
+    method: GET
+    query_param: srsearch
+    headers:
+      User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36
+    extra_params:
+      action: query
+      list: search
+      format: json
+      srlimit: '{n}'
+    output_map:
+      items: query.search
+      item_title: title
+      item_url: title
+      item_summary: snippet
+      url_template: https://zh.wikipedia.org/wiki/{title}
+    timeout: 8
+    url: https://zh.wikipedia.org/w/api.php
+  baidu_hot:
+    type: baidu_hot
+    enabled: true
+    label: 百度热搜
+    cost_tier: free
+    qps: 2
+    priority: 27
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - hot
+    - trending
+    - realtime
+    desc: 百度热搜（实时热搜榜，HTML 解析，免认证）
+    # 热榜/榜单型源按设计忽略查询词，相关性判据不适用（标准不降，只是问对问题）
+    relevance_check: false
+    timeout: 10
+  toutiao_hot:
+    type: toutiao_hot
+    enabled: true
+    label: 今日头条热榜
+    cost_tier: free
+    qps: 2
+    priority: 28
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - hot
+    - trending
+    - realtime
+    desc: 今日头条热榜（hot-board JSON，免认证）
+    # 热榜/榜单型源按设计忽略查询词，相关性判据不适用（标准不降，只是问对问题）
+    relevance_check: false
+    timeout: 10
+  tineye:
+    type: tineye
+    enabled: true
+    # 反搜图 query 语义特殊（须喂图片 URL），不进通用网页 combo——显式调用
+    explicit_only: true
+    label: TinEye反搜图
+    cost_tier: free
+    qps: 1
+    priority: 30
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - image
+    - reverse_image
+    desc: TinEye 反向图片搜索（query 须为公网图片 URL，免 key；argo 首个反搜图能力）
+    timeout: 10
+  bing_rss:
+    type: bing_rss
+    enabled: true
+    # local_bing 的备胎出口：先显式使用观察命中率，再决定是否进通用 combo
+    explicit_only: true
+    label: BingRSS
+    cost_tier: free
+    qps: 5
+    priority: 22
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - web
+    - general
+    desc: Bing 网页搜索 RSS 出口（免 key 免 HTML 解析；local_bing 改版/风控时的稳定备胎）
+    timeout: 10
+  weibo_hot:
+    type: weibo_hot
+    family: hot_trending
+    enabled: true
+    label: 微博热搜
+    cost_tier: free
+    qps: 2
+    priority: 26
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - hot
+    - trending
+    - realtime
+    - social
+    desc: 微博热搜榜（side/hotSearch JSON，免登录，需 Referer）
+    # 热榜/榜单型源按设计忽略查询词，相关性判据不适用（标准不降，只是问对问题）
+    relevance_check: false
+    timeout: 10
+  douyin_hot:
+    type: douyin_hot
+    family: hot_trending
+    enabled: true
+    label: 抖音热榜
+    cost_tier: free
+    qps: 2
+    priority: 29
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - hot
+    - trending
+    - realtime
+    - video
+    desc: 抖音热榜（iesdouyin word_list JSON，免认证）
+    # 热榜/榜单型源按设计忽略查询词，相关性判据不适用（标准不降，只是问对问题）
+    relevance_check: false
+    timeout: 10
+  bilibili_hot:
+    type: bilibili_hot
+    enabled: true
+    label: B站热搜
+    cost_tier: free
+    qps: 2
+    priority: 29
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - hot
+    - trending
+    - bilibili
+    desc: B站热搜（search/square 热搜词，免认证）
+    # 热榜/榜单型源按设计忽略查询词，相关性判据不适用（标准不降，只是问对问题）
+    relevance_check: false
+    timeout: 10
+  itunes:
+    type: itunes
+    enabled: true
+    label: iTunes 媒体库
+    cost_tier: free
+    family: media_book
+    qps: 3
+    priority: 30
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - media
+    - music
+    - movie
+    - podcast
+    desc: iTunes Search API（音乐/专辑、播客节目与单集（含集数/时长/发布日期）；中文 country=cn，免认证）
+    timeout: 8
+    url: https://itunes.apple.com/search
+  openverse:
+    type: http
+    enabled: true
+    label: Openverse 图库
+    cost_tier: free
+    qps: 3
+    priority: 31
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - image
+    - media
+    - cc
+    desc: Openverse 开放版权图库（免认证，CC 素材）
+    format: json
+    method: GET
+    query_param: q
+    headers:
+      User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36
+    extra_params:
+      page_size: '{n}'
+    output_map:
+      items: results
+      item_title: title
+      item_url: foreign_landing_url
+      item_summary: creator
+      # 图片字段：此前只映射标题/落地页/作者，结果「搜到图源却拿不到图」——
+      # 上游一直返回 url（图片直链）、license/license_version/license_url、
+      # width/height、thumbnail，只是没人接。落地页 foreign_landing_url 是
+      # Flickr 那种详情页，不是能直接用的图，这是本源最该修的一处。
+      item_image: url
+      item_image_license: license
+      item_image_license_url: license_url
+      item_image_width: width
+      item_image_height: height
+      # license_version 单独带出来：Openverse 的 license 是 `by-sa` 短码，
+      # 拼上版本才是能搜到条款原文的 `CC BY-SA 2.0`（由
+      # engines_base.finalize_image_fields 归一）。
+      item_image_license_version: license_version
+    timeout: 10
+    url: https://api.openverse.org/v1/images
+  coingecko:
+    type: http
+    enabled: true
+    label: CoinGecko 币种
+    cost_tier: free
+    qps: 3
+    priority: 32
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - crypto
+    - finance
+    desc: CoinGecko 币种搜索（免认证）
+    format: json
+    method: GET
+    query_param: query
+    output_map:
+      items: coins
+      item_title: name
+      item_url: id
+      item_summary: symbol
+      url_template: https://www.coingecko.com/en/coins/{id}
+    timeout: 10
+    url: https://api.coingecko.com/api/v3/search
+  wikidata:
+    type: http
+    enabled: true
+    label: 维基数据实体
+    cost_tier: free
+    qps: 2
+    priority: 33
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - entity
+    - knowledge
+    - wiki
+    desc: Wikidata 实体搜索（wbsearchentities，免认证，限流较严）
+    format: json
+    method: GET
+    query_param: search
+    headers:
+      User-Agent: argo-search/2.4 (unified-search@local)
+    extra_params:
+      action: wbsearchentities
+      format: json
+      language: zh
+      uselang: zh
+      limit: '{n}'
+    output_map:
+      items: search
+      item_title: label
+      item_url: url
+      item_summary: description
+    timeout: 10
+    url: https://www.wikidata.org/w/api.php
+  crates:
+    type: http
+    enabled: true
+    label: crates.io 包
+    cost_tier: free
+    qps: 2
+    priority: 34
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - code
+    - rust
+    - package
+    desc: crates.io Rust 包搜索（免认证，需 UA）
+    format: json
+    method: GET
+    query_param: q
+    headers:
+      User-Agent: argo-search/2.4 (unified-search@local)
+    extra_params:
+      per_page: '{n}'
+    output_map:
+      items: crates
+      item_title: name
+      item_url: name
+      item_summary: description
+      url_template: https://crates.io/crates/{name}
+    timeout: 10
+    url: https://crates.io/api/v1/crates
+  musicbrainz:
+    type: http
+    enabled: true
+    label: MusicBrainz 音乐人
+    cost_tier: free
+    qps: 1
+    priority: 35
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - music
+    - artist
+    - metadata
+    desc: MusicBrainz 音乐人/作品元数据（免认证，限速 1rps）
+    format: json
+    method: GET
+    query_param: query
+    headers:
+      User-Agent: argo-search/2.4 (unified-search@local)
+    extra_params:
+      fmt: json
+      limit: '{n}'
+    output_map:
+      items: artists
+      item_title: name
+      item_url: id
+      item_summary: disambiguation
+      url_template: https://musicbrainz.org/artist/{id}
+    timeout: 10
+    url: https://musicbrainz.org/ws/2/artist
+  imdb:
+    type: imdb
+    enabled: true
+    label: IMDb 影视
+    cost_tier: free
+    family: media_book
+    qps: 3
+    priority: 34
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - film
+    - movie
+    - tv
+    - media
+    desc: IMDb suggestion API（电影/剧集/人物，免认证）
+    timeout: 8
+  thesportsdb:
+    type: thesportsdb
+    enabled: true
+    label: TheSportsDB 体育
+    cost_tier: free
+    family: sports
+    qps: 2
+    priority: 34
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - sports
+    - athlete
+    - team
+    - league
+    desc: TheSportsDB 球员/球队/赛事（公开 test key，免认证）
+    timeout: 10
+  open_library:
+    type: open_library
+    enabled: true
+    label: Open Library 图书
+    cost_tier: free
+    qps: 3
+    priority: 36
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - book
+    - library
+    desc: Open Library 图书搜索（免认证）
+    timeout: 10
+  weread:
+    type: weread
+    enabled: true
+    label: 微信读书
+    cost_tier: free
+    qps: 3
+    priority: 35
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - book
+    desc: 微信读书图书搜索（中文书目/评分/在读，需 WEREAD_API_KEY）
+    timeout: 10
+  douban_book:
+    type: douban_book
+    enabled: true
+    label: 豆瓣读书
+    cost_tier: free
+    qps: 3
+    priority: 34
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - book
+    desc: 豆瓣读书搜索（评分/出版社/年份/价格，免认证）
+    timeout: 10
+  fred:
+    type: fred
+    enabled: true
+    label: FRED 宏观数据
+    cost_tier: free
+    qps: 3
+    priority: 33
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    - macro
+    desc: FRED 宏观时序数据（CPI/失业率/国债收益率/GDP/M2，免认证）
+    timeout: 10
+  free_dictionary:
+    type: free_dictionary
+    enabled: true
+    label: 英英词典
+    cost_tier: free
+    qps: 3
+    priority: 37
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - dictionary
+    - english
+    - word
+    desc: dictionaryapi.dev 英英词典（免认证，响应为数组）
+    timeout: 8
+  moegirl:
+    type: html
+    enabled: true
+    label: 萌娘百科
+    cost_tier: free
+    qps: 2
+    priority: 38
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - anime
+    - acg
+    - wiki
+    desc: 萌娘百科（zh.moegirl.org.cn 搜索页 HTML 解析，免认证）
+    url: https://zh.moegirl.org.cn/index.php
+    query_param: search
+    timeout: 12
+  baidu_baike:
+    type: baidu_baike
+    enabled: true
+    label: 百度百科
+    cost_tier: free
+    qps: 2
+    priority: 41
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - encyclopedia
+    - reference
+    desc: 百度百科词条（suggest + OpenAPI 卡片，免认证）
+    timeout: 8
+  pypi:
+    type: pypi
+    enabled: true
+    label: PyPI
+    cost_tier: free
+    qps: 3
+    priority: 42
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - code
+    - python
+    - package
+    desc: PyPI 包查询（/pypi/{name}/json 精确解析，免认证）
+    timeout: 10
+  npm:
+    type: http
+    enabled: true
+    label: npm
+    cost_tier: free
+    qps: 3
+    priority: 43
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - code
+    - javascript
+    - package
+    # 包注册表的关键词发现源。text 原样透传，npm 自己的限定符语法直接可用，
+    # 所以「按生态收窄」不必另建引擎——范围写在查询里：
+    #   keywords:pi-package memory     Pi 扩展（pi.dev 官方目录的底层口径）
+    #   keywords:mcp-server 记忆        MCP 服务器
+    #   keywords:dsh-plugin 插件        DeepSeek Harness 插件
+    #   keywords:claude-code-plugin    Claude Code 插件
+    # 可用限定符还有 author:/maintainer:/scope:/not:unstable/not:insecure，
+    # 逗号=OR、+=AND、-=排除（见 npm REGISTRY-API.md 的 Package Endpoints）。
+    # 透传已验证：派发前只过 normalize_query（全角转半角、只拆版本号斜杠、
+    # 压空格），连字符与冒号保留。
+    # 两个口径坑：① 返回体 total 在带查询词时仍报关键词全集数，不能当结果
+    # 计数或空结果判据；② 关键词是自报的、噪声大（keywords:mcp-server 首条
+    # 是 yahoo-finance2），要收窄时叠下载量或描述过滤。
+    desc: "npm 包搜索（registry.npmjs.org，免认证，支持 keywords: 等限定符按生态收窄）"
+    format: json
+    method: GET
+    query_param: text
+    extra_params:
+      size: '{n}'
+    output_map:
+      items: objects
+      item_title: package.name
+      item_url: package.links.npm
+      item_summary: package.description
+      # 最新版本的发布时间（ISO）——维护活跃度的可比信号。不是排序输入：
+      # freshness 由 score_freshness 从 URL/标题/摘要解析年份，不读本字段。
+      item_published_at: package.date
+      # 出处取 homepage 而非 links.repository：后者带 `git+` 前缀
+      # （git+https://github.com/x/y.git）浏览器打不开，homepage 是可点的
+      # https 地址，多数指向仓库本身。
+      item_upstream: package.links.homepage
+    # 准入校验查询：前一条验通用检索，后两条验限定符透传是否真的到了 npm
+    # （限定符被吞掉时结果会退回全库热度排序，一眼可辨）。
+    canary_query: markdown parser
+    quality_queries:
+    - id: npm_plain
+      query: markdown parser
+      category: code
+    - id: npm_pi
+      query: "keywords:pi-package memory"
+      category: ecosystem
+    - id: npm_dsh
+      query: "keywords:dsh-plugin plugin"
+      category: ecosystem
+    timeout: 8
+    url: https://registry.npmjs.org/-/v1/search
+    headers:
+      User-Agent: argo-search/2.5
+  huggingface:
+    type: http
+    enabled: true
+    label: Hugging Face
+    cost_tier: free
+    qps: 2
+    priority: 44
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - ml
+    - model
+    - dataset
+    - code
+    desc: Hugging Face 模型搜索（免认证）
+    format: json
+    method: GET
+    query_param: search
+    extra_params:
+      limit: '{n}'
+    output_map:
+      items: .
+      item_title: id
+      item_url: id
+      item_summary: pipeline_tag
+      url_template: https://huggingface.co/{id}
+    timeout: 10
+    url: https://huggingface.co/api/models
+    headers:
+      User-Agent: argo-search/2.5
+  mdn:
+    type: http
+    enabled: true
+    label: MDN Web Docs
+    cost_tier: free
+    qps: 3
+    priority: 45
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - docs
+    - web
+    - javascript
+    - css
+    - html
+    desc: MDN Web Docs 搜索（en/官方 API，免认证）
+    format: json
+    method: GET
+    query_param: q
+    extra_params:
+      locale: en-US
+    output_map:
+      items: documents
+      item_title: title
+      item_url: mdn_url
+      item_summary: summary
+      url_template: https://developer.mozilla.org{mdn_url}
+    timeout: 8
+    url: https://developer.mozilla.org/api/v1/search
+    headers:
+      User-Agent: argo-search/2.5
+  juejin:
+    type: juejin
+    enabled: true
+    label: 掘金
+    cost_tier: free
+    qps: 2
+    priority: 46
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - tech
+    - community
+    desc: 掘金技术文章搜索（免认证）
+    timeout: 10
+  europepmc:
+    type: http
+    enabled: true
+    label: Europe PMC
+    cost_tier: free
+    qps: 2
+    priority: 47
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - academic
+    - biomedical
+    desc: Europe PMC 生物医学文献（免认证，SS 429 后备）
+    method: GET
+    query_param: query
+    extra_params:
+      format: json
+      pageSize: '{n}'
+    output_map:
+      items: resultList.result
+      item_title: title
+      item_url: doi
+      item_summary: authorString
+      url_template: https://doi.org/{doi}
+    timeout: 12
+    url: https://www.ebi.ac.uk/europepmc/webservices/rest/search
+    headers:
+      User-Agent: argo-search/2.5
+  dblp:
+    type: http
+    enabled: true
+    label: DBLP
+    cost_tier: free
+    qps: 1
+    priority: 48
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - academic
+    - cs
+    desc: DBLP 计算机科学文献（免认证，偶发 SSL 抖动）
+    method: GET
+    query_param: q
+    extra_params:
+      format: json
+      h: '{n}'
+    output_map:
+      items: result.hits.hit
+      item_title: info.title
+      item_url: info.url
+      item_summary: info.venue
+    timeout: 12
+    url: https://dblp.uni-trier.de/search/publ/api
+    headers:
+      User-Agent: argo-search/2.5
+      Accept: application/json
+  clinicaltrials:
+    type: clinicaltrials
+    enabled: true
+    label: ClinicalTrials
+    cost_tier: free
+    qps: 2
+    priority: 49
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - medical
+    - clinical
+    desc: ClinicalTrials.gov v2 临床试验（免认证）
+    timeout: 12
+  openfda:
+    type: openfda
+    enabled: true
+    label: openFDA
+    cost_tier: free
+    qps: 2
+    priority: 50
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - medical
+    - drug
+    desc: openFDA 药品标签（免认证）
+    timeout: 12
+  docker_hub:
+    type: http
+    enabled: true
+    label: Docker Hub
+    cost_tier: free
+    qps: 2
+    priority: 51
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - code
+    - infra
+    - package
+    desc: Docker Hub 镜像搜索（免认证）
+    format: json
+    method: GET
+    query_param: query
+    extra_params:
+      page_size: '{n}'
+    output_map:
+      items: results
+      item_title: repo_name
+      item_url: repo_name
+      item_summary: short_description
+      url_template: https://hub.docker.com/r/{repo_name}
+    timeout: 10
+    url: https://hub.docker.com/v2/search/repositories/
+    headers:
+      User-Agent: argo-search/2.5
+  devto:
+    type: http
+    enabled: true
+    label: DEV.to
+    cost_tier: free
+    qps: 2
+    priority: 52
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - tech
+    - community
+    - english
+    desc: DEV.to 技术文章搜索（免认证）
+    method: GET
+    query_param: q
+    output_map:
+      items: .
+      item_title: title
+      item_url: url
+      item_summary: description
+    timeout: 10
+    url: https://dev.to/api/articles/search
+    headers:
+      User-Agent: argo-search/2.5
+  archive_org:
+    type: http
+    enabled: true
+    label: Internet Archive
+    cost_tier: free
+    qps: 1
+    priority: 53
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - archive
+    - history
+    - reference
+    desc: Internet Archive 高级搜索（免认证）
+    method: GET
+    query_param: q
+    extra_params:
+      fl[]: identifier,title
+      rows: '{n}'
+      output: json
+    output_map:
+      items: response.docs
+      item_title: title
+      item_url: identifier
+      item_summary: identifier
+      url_template: https://archive.org/details/{identifier}
+    timeout: 12
+    url: https://archive.org/advancedsearch.php
+    headers:
+      User-Agent: argo-search/2.5
+  steam:
+    type: http
+    enabled: true
+    label: Steam
+    cost_tier: free
+    qps: 2
+    priority: 54
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - game
+    - media
+    desc: Steam 商店搜索（免认证）
+    format: json
+    method: GET
+    query_param: term
+    extra_params:
+      l: english
+      cc: US
+    output_map:
+      items: items
+      item_title: name
+      item_url: id
+      item_summary: metascore
+      url_template: https://store.steampowered.com/app/{id}
+    timeout: 10
+    url: https://store.steampowered.com/api/storesearch/
+    headers:
+      User-Agent: argo-search/2.5
+  polymarket:
+    type: http
+    enabled: true
+    label: Polymarket
+    cost_tier: free
+    qps: 2
+    priority: 55
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - prediction
+    - social
+    desc: Polymarket 预测市场搜索（叙事源，非事实真值）
+    method: GET
+    query_param: q
+    output_map:
+      items: events
+      item_title: title
+      item_url: slug
+      item_summary: description
+      url_template: https://polymarket.com/event/{slug}
+    timeout: 10
+    url: https://gamma-api.polymarket.com/public-search
+    headers:
+      User-Agent: argo-search/2.5
+  finviz:
+    type: finviz
+    enabled: true
+    label: Finviz
+    cost_tier: free
+    qps: 2
+    priority: 56
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    - us_stock
+    desc: Finviz 美股快照（HTML，免认证）
+    timeout: 10
+  yahoo_finance:
+    type: yahoo_finance
+    enabled: true
+    label: Yahoo Finance
+    cost_tier: free
+    qps: 2
+    priority: 56
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    - us_stock
+    family: finance_market
+    recommended: true
+    desc: "Yahoo Finance 美股代码解析+实时行情（search/chart 免认证，2026-10-06 接入）"
+    timeout: 10
+    canary_query: AAPL
+    quality_queries:
+    - query: AAPL
+    - query: NVIDIA
+    - query: Tesla stock
+  sec_companyfacts:
+    type: sec_companyfacts
+    enabled: true
+    label: SEC 结构化财务
+    cost_tier: free
+    qps: 5
+    priority: 60
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    - us_stock
+    family: finance_market
+    recommended: true
+    desc: "SEC XBRL companyfacts 年度结构化财务（营收/净利/资产/EPS，免认证）"
+    timeout: 15
+    canary_query: AAPL revenue
+    quality_queries:
+    - query: AAPL revenue
+    - query: MSFT net income
+    - query: NVDA total assets
+  frankfurter:
+    type: frankfurter
+    enabled: true
+    label: Frankfurter(ECB)
+    cost_tier: free
+    qps: 3
+    priority: 50
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - macro
+    - finance
+    family: finance_market
+    recommended: false
+    desc: "Frankfurter ECB 官方参考汇率（免认证，2026-10-06 接入）"
+    timeout: 8
+    canary_query: 美元 人民币 汇率
+    quality_queries:
+    - query: 美元 人民币 汇率
+    - query: USD to EUR exchange rate
+
+  seeking_alpha:
+    type: seeking_alpha
+    enabled: true
+    label: Seeking Alpha
+    cost_tier: free
+    qps: 1
+    priority: 57
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    - us_stock
+    desc: Seeking Alpha 美股分析（HTML，反爬较强）
+    timeout: 12
+  jin10:
+    type: jin10
+    enabled: true
+    label: 金十数据
+    cost_tier: free
+    qps: 2
+    priority: 58
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - finance
+    - news
+    desc: 金十数据财经快讯（免认证）
+    timeout: 8
+  models_dev:
+    type: models_dev
+    enabled: true
+    label: models.dev
+    cost_tier: free
+    qps: 1
+    priority: 59
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - ml
+    - model
+    - pricing
+    desc: models.dev AI 模型目录（全量缓存，免认证）
+    timeout: 15
+  octen:
+    type: octen
+    enabled: true
+    label: Octen
+    cost_tier: api
+    qps: 3
+    priority: 20
+    period: second
+    cost_per_call: 0.0
+    cost_unit: api
+    coverage:
+    - general
+    - tech
+    - semantic
+    desc: Octen AI 高速搜索（需 OCTEN_API_KEY；支持 broad-search）
+    timeout: 6
+  qweather:
+    type: qweather
+    enabled: true
+    label: 和风天气
+    cost_tier: free
+    qps: 2
+    priority: 60
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - weather
+    desc: 和风天气实时天气（需 QWEATHER_KEY）
+    timeout: 8
+  wenshu:
+    type: wenshu
+    enabled: true
+    label: 裁判文书网
+    cost_tier: free
+    qps: 1
+    priority: 61
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - legal
+    desc: 中国裁判文书网（反爬较强，尽力而为）
+    timeout: 12
+  zhihu_global:
+    type: zhihu_global
+    enabled: true
+    label: 知乎全网搜索
+    cost_tier: api
+    qps: 2
+    priority: 35
+    limit: 5000
+    period: day
+    cost_per_call: 0.0
+    cost_unit: api
+    coverage:
+    - general
+    - chinese
+    - web
+    family: web_general
+    desc: 知乎开放平台全网搜索（SearchDB=all 全网索引 + Filter host== 站点限定；需 ZHIHU_ACCESS_SECRET）
+    timeout: 10
+  zhihu_user:
+    type: zhihu_user
+    enabled: true
+    label: 知乎个人数据
+    cost_tier: free
+    qps: 2
+    priority: 5
+    limit: 10000
+    period: day
+    cost_per_call: 0.0
+    cost_unit: free
+    family: personal_data
+    desc: 知乎个人数据（本人创作内容/收藏/关注；Access Secret 直查本人无需 OAuth，user_data 池 10000/天）
+    timeout: 10
+  zhihu_hot:
+    type: http
+    enabled: true
+    label: 知乎热榜
+    cost_tier: free
+    qps: 1
+    priority: 26
+    limit: 100
+    period: day
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - hot
+    - trending
+    - realtime
+    desc: 知乎开放平台热榜 hot_list（日配额约 100；需 ZHIHU_ACCESS_SECRET；原 zhihu skill 迁入）
+    # 热榜/榜单型源按设计忽略查询词，相关性判据不适用（标准不降，只是问对问题）
+    relevance_check: false
+    format: json
+    headers:
+      Authorization: Bearer {ZHIHU_ACCESS_SECRET}
+      Content-Type: application/json
+      X-Request-Timestamp: '{TIMESTAMP}'
+    method: GET
+    # 热榜无关键词检索，空 query_param 仅带 Limit
+    query_param: ""
+    extra_params:
+      Limit: '{n}'
+    output_map:
+      items: Data.Items
+      item_title: Title
+      item_url: Url
+      item_summary: Summary
+    timeout: 8
+    url: https://developer.zhihu.com/api/v1/content/hot_list
+  csdn:
+    type: csdn
+    family: social
+    enabled: true
+    label: CSDN
+    cost_tier: free
+    qps: 2
+    priority: 30
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - tech
+    - community
+    - blog
+    desc: CSDN 搜索（so.csdn.net v3 JSON，免认证；标题与摘要的高亮标签、URL 追踪参数在引擎内清洗）
+    timeout: 12
+  wallstreetcn:
+    type: wallstreetcn
+    family: news_flash
+    enabled: true
+    label: 华尔街见闻
+    cost_tier: free
+    qps: 2
+    priority: 59
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - finance
+    - news
+    - telegraph
+    desc: 华尔街见闻快讯（lives 直播流 JSON，免认证；全量流 + 本地关键词过滤）
+    # 准入校验用查询：本引擎是「全量快讯流 + 关键词过滤」，通用探针词（英文/技术词）
+    # 会把 100 条快讯滤空，被判成空结果 fail。财经属触发词，走全量榜单。
+    canary_query: 财经
+    # 质量基准查询集：本引擎是「全量快讯流 + 本地关键词过滤」，通用探针词会被过滤成
+    # 空结果，把「检索模式不匹配」误判成引擎质量差。故与 v2ex 同法，声明本引擎
+    # 实际适用的查询形态（触发词走全量榜单）作为准入基准。
+    quality_queries:
+    - id: wallstreetcn_finance
+      query: 财经
+      category: finance
+    - id: wallstreetcn_us
+      query: 美股
+      category: finance
+    timeout: 10
+  weather_cn:
+    type: weather_cn
+    family: misc_vertical
+    enabled: true
+    label: 中国天气网
+    cost_tier: free
+    qps: 2
+    priority: 59
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage:
+    - chinese
+    - weather
+    - realtime
+    desc: 中国天气网城市实况（城市联想取 cityid → sk JSON，免认证，两步）
+    # 数据型源：回答的是天气数据而非与查询词面匹配的文档（同 weather 豁免）
+    relevance_check: false
+    # 准入校验用查询：本引擎按城市名查询，通用探针词取不到 cityid，会被判 empty。
+    canary_query: 上海天气
+    quality_queries:
+    - id: weather_cn_sh
+      query: 上海天气
+      category: weather
+    - id: weather_cn_bj
+      query: 北京气温
+      category: weather
+    timeout: 10
+
+  # ── 2026-09-28（9044621）新增：构建器同日落地，本段声明为补齐件——
+  # 此前只有 _BUILDERS 没有 spec 声明，is_registered=False，--engine 点名
+  # 与 chinese_general combo 里的名字全部静默落空（test_route_bangs
+  # 注册冒烟抓住）。声明与构建器必须成对出现，缺一就是死引擎。
+  so:
+    type: so
+    enabled: true
+    label: 360搜索
+    cost_tier: free
+    qps: 3
+    priority: 20
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage: [chinese, general]
+    desc: 360 搜索（so.com/s HTML 解析），中文通用网页
+    timeout: 10
+  shenma:
+    type: shenma
+    enabled: true
+    label: 神马搜索
+    cost_tier: free
+    qps: 3
+    priority: 20
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage: [chinese, general]
+    desc: 神马搜索（m.sm.cn/s 移动端 HTML 解析），中文通用网页
+    timeout: 10
+  qwant:
+    type: qwant
+    enabled: true
+    explicit_only: true
+    label: Qwant
+    cost_tier: free
+    qps: 2
+    priority: 20
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage: [english, general]
+    desc: Qwant（qwant.com HTML 解析），欧盟 GDPR 合规通用网页
+    timeout: 10
+  ecosia:
+    type: ecosia
+    enabled: true
+    explicit_only: true
+    label: Ecosia
+    cost_tier: free
+    qps: 2
+    priority: 20
+    period: second
+    cost_per_call: 0.0
+    cost_unit: free
+    coverage: [english, general]
+    desc: Ecosia（ecosia.org HTML 解析），环保隐私取向通用网页
+    timeout: 10
+execution:
+  default_timeout: 8
+  # 一轮编排内同时跑几个引擎（B-4：3 → 6）。判据是 p90/max 而不是中位——
+  # 提高并发只可能动尾部（上游限流/竞争），中位本就由最快那个引擎决定。
+  # A/B 实测见 docs-local/调度对拍_尾宽分层与并发_2026-10-16.md：日常档
+  # combo=2，并发上限本就不咬合（3↔6 无行为差异），此改动实质只影响
+  # deep/多引擎垂直域；对拍未显示收益也未显示代价，属中性变更。
+  max_parallel_engines: 6
+  retry_count: 1
+  # 已移除 parallel_timeout / retry_on_empty：全仓无读取点，是「配了不生效」的
+  # 假承诺（2026-09-29 实测，与 max_parallel_engines 同属一类）。DEFAULT_CONFIG
+  # 里重述同名键**不算**读取点——正是它掩盖了这两处的死配置。要让空结果重试或
+  # 并行阶段独立超时真生效，先接线再登记；门禁见 tests/test_execution_config_liveness.py。
+  # 单引擎墙钟硬预算（秒）：含该引擎全部重试尝试，超预算即停、由编排层切备选源。
+  # 背景：重试会叠乘（引擎级 × HTTP 级 × 超时），anysearch 曾因此跑出 31s
+  # （retry_count=1 → 2 次 × max_retries=1 → 2 次 × 8s = 32s 最坏）。
+  # 用户体感阈值 10s；且应 ≥ default_timeout(8s)，否则单次正常尝试会被截断。
+  # 调小 → 更快切备选但可能误杀慢网下的正常源；调大 → 更容忍慢源但体感变差。
+  per_engine_budget_s: 10
+  budget:
+    fast:
+      max_cost_per_query: 0.0
+      allow_paid: false
+    auto:
+      max_cost_per_query: 0.01
+      allow_paid: true
+    deep:
+      max_cost_per_query: 1.0
+      allow_paid: true
+    budget:
+      max_cost_per_query: 0.005
+      allow_paid: false
+      quota_threshold: 0.2
+output:
+  format: auto
+  include_routing_decision: true
+  include_scores: true
+
+# ── 语义证据层（可选，默认关闭）─────────────────────────────────────────
+# 用 classifier.dev 的零样本分类，为显式核验链路（search --verify /
+# research --verify）补一层「正文是否支持该查询主张」的语义判定。密度分测
+# 「像不像证据块」，它测「是否支持」——实测两者近乎反向，假前提主张只有语义
+# 层能表达（详见 scripts/semantic_evidence.py 头部说明与
+# reports/classifier-dev-argo/A、B、F）。
+# 开启：此处 enabled: true，或设环境变量 ARGO_SEMANTIC_EVIDENCE=1（env 优先）。
+# 关闭时零影响：无网络调用、无新增字段、输出与未接入时逐位一致。
+#
+# 注意：本文件随仓库一起发布。**个人/本机开启请用环境变量**（写进
+# ~/.config/argo/env 或单次命令前缀），不要改这里的 enabled 后提交——否则
+# 发布出去的默认值就从「关闭」变成「开启」了。
+semantic_evidence:
+  enabled: false
+  # 通道：jev（TypeSafe System One）| classify（classifier.dev）。
+  # **纯配置驱动，不做「按键就绪自动选」**——那会让同一份代码在开发机与 CI
+  # 上走不同分支（本机 env 文件里有没有 key 决定路径），既有测试会静默改道。
+  # 未声明时默认 jev：classifier.dev 的匿名路径 2026-10-22 起回
+  # 403 proxy_requires_payment（「Anonymous proxy traffic requires a funded
+  # API key」），要 workspace key 才能用；JEV 是当前可用的那条。
+  transport: jev
+  # JEV 端点与模型。**独立于下方 endpoint 字段**——两个通道的请求体形状不同
+  # （JEV 是 state+questions，classify 是 inputs+labels），共用一个 endpoint 会
+  # 把 System One 的体发到 classifier.dev，拿回指向错误方向的 401。
+  jev_endpoint: "https://api.typesafe.ai/v1/systemone"
+  jev_model: "jev-latest"
+  # classify 通道（classifier.dev）的端点；JEV 通道不读它。
+  endpoint: "https://classifier.dev"
+  # 单次请求的超时（秒）。服务不可达时核验链路最多多等这么久，然后静默降级。
+  # JEV 通道下这是**每条正文**的超时（每条一个请求，并发 4）。
+  timeout_s: 5
+  # fast：决策模型一次往返；smart：低置信度条目转推理模型复核（慢，配额小 10 倍）。
+  # 仅 classify 通道认这个字段。
+  tier: fast
+
+# ── 网络出口调度（issue #13，2026-09-14）────────────────────────────────
+# 解析优先级：rules 域名命中 > ARGO_PROXY 环境变量 > 本段 url > 标准环境变量
+# （HTTPS_PROXY/HTTP_PROXY/ALL_PROXY，NO_PROXY 一直被尊重）> 直连。
+# 三档典型环境：
+#   A. TUN/全局代理（Clash TUN 等）：什么都不用配，直连即可达。
+#   B. 本地混合端口：设 ARGO_PROXY=http://127.0.0.1:7890，或下方 url 填同值。
+#   C. 按源分流：rules 给必须代理的域配 URL、给直连更优的域配 "direct"。
+network:
+  proxy:
+    # 全局代理 URL；空 = 不设 argo 级全局（回落到环境变量）。
+    # 例: url: "http://127.0.0.1:7890"
+    url: ""
+    # 按域名后缀匹配的覆盖规则；值 = 代理 URL 或 "direct"（强制直连）。
+    # 例:
+    #   "github.com": "http://127.0.0.1:7890"
+    #   "bochaai.com": "direct"
+    # gdeltproject.org 显式走本地 Clash：GDELT 按出口 IP 限流（1 调用/5 秒，
+    # 触发后冷却以分钟计），argo 的真直连路径对它 TLS 握手超时（_ssl.c 实测
+    # 10s 打穿），curl 经 Clash TUN 分流可达但慢（14s）——显式指定本机代理
+    # 端口最稳（2026-09-17 的「死源」下线判定=429 连发+握手超时两根因叠加）。
+    # 其他环境设置 ARGO_GDELT_PROXY 指向本机代理；未设置时自动直连，
+    # 避免硬编码端口在无代理环境下每次白烧 TLS 握手超时。
+    rules:
+      "gdeltproject.org": "${ARGO_GDELT_PROXY}"

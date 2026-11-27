@@ -1,0 +1,26 @@
+{
+  "name": "dsh-last30days-cn",
+  "version": "4.0.0-cn",
+  "private": true,
+  "description": "Chinese-internet 30-day research skill for DSH: Weibo, Xiaohongshu (RED), Bilibili, Zhihu, Douyin, WeChat, Baidu, Toutiao. Packaged from Jesseovo/last30days-skill-cn.",
+  "type": "module",
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "skill"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "skill",
+    "last30days",
+    "research",
+    "chinese-platforms"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

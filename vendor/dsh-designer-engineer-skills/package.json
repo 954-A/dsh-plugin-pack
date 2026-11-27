@@ -1,0 +1,31 @@
+{
+  "name": "dsh-designer-engineer-skills",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Emil Kowalski's \"Skills for Designers and Engineers\" (emilkowalski/skills) as a DSH plugin: 16 design, motion, mobile-native and Swift skills registered at mount time.",
+  "type": "module",
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "skills",
+    "UPSTREAM-README.md",
+    "LICENSE",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "dsh-skills",
+    "design",
+    "animation",
+    "motion",
+    "apple-design",
+    "swift"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

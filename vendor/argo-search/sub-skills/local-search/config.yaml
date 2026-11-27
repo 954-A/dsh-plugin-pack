@@ -1,0 +1,425 @@
+# local-search 子技能专属配置
+# 与 argo/config.yaml 解耦，local_search_adapter.py / search_v3.py 直接读取本文件。
+
+settings:
+  default_timeout: 8
+  default_results: 5
+  # 27 个启用引擎 ÷ 12 ≈ 3 波串发（此前 5 并发 6 波，长尾实测可到 7s）；
+  # ddgs 免费源瞬时 12 并发有熔断器兜底。
+  max_parallel_engines: 12
+  user_agent: "Mozilla/5.0 (compatible; unified-search-local/1.0.1; +https://local)"
+  health_check:
+    canary_query: "test"
+    ttl_minutes: 5
+    interval_minutes: 5
+    unavailable_threshold: 2
+    timeout: 8
+    max_parallel: 5
+
+engines:
+  local_bing:
+    type: cli
+    enabled: true
+    categories: [web_general]
+    cli_command: ddgs
+    cli_args: ["text", "-q", "{query}", "-m", "{n}", "-b", "bing"]
+    key: local_bing
+    timeout: 8
+    output_format: json
+    use_lang_region: true
+    fallback_type: html
+    fallback_url: "https://www.bing.com/search"
+    fallback_param: q
+    fallback_params:
+      setlang: zh-Hans
+
+  local_yandex:
+    type: cli
+    enabled: true
+    categories: [web_general, japanese]
+    cli_command: ddgs
+    cli_args: ["text", "-q", "{query}", "-m", "{n}", "-b", "yandex"]
+    key: local_yandex
+    timeout: 8
+    output_format: json
+    use_lang_region: true
+    # html fallback 已删：yandex.com 直连被 SmartCaptcha 墙（2026-09-26 实测），
+    # 无 selectors 可用，cli 失败即诚实空
+
+  local_duckduckgo:
+    type: cli
+    enabled: true
+    categories: [web_general]
+    cli_command: ddgs
+    cli_args: ["text", "-q", "{query}", "-m", "{n}"]
+    key: local_duckduckgo
+    timeout: 8
+    output_format: json
+    use_lang_region: true
+    fallback_type: html
+    fallback_url: "https://html.duckduckgo.com/html/"
+    fallback_param: q
+
+  # ddgs brave backend（实测 ~1.1s 稳定可用）
+  local_brave:
+    type: cli
+    enabled: true
+    categories: [web_general]
+    cli_command: ddgs
+    cli_args: ["text", "-q", "{query}", "-m", "{n}", "-b", "brave"]
+    key: local_brave
+    timeout: 8
+    output_format: json
+    use_lang_region: true
+
+  # ddgs yahoo backend（实测 ~1.1s 稳定可用）
+  local_yahoo:
+    type: cli
+    enabled: true
+    categories: [web_general]
+    cli_command: ddgs
+    cli_args: ["text", "-q", "{query}", "-m", "{n}", "-b", "yahoo"]
+    key: local_yahoo
+    timeout: 8
+    output_format: json
+    use_lang_region: true
+
+  # ddgs CLI 增强版引擎（支持 news/images/videos）
+  local_ddgs_news:
+    type: cli
+    enabled: true
+    categories: [news]
+    cli_command: ddgs
+    cli_args: ["news", "-q", "{query}", "-m", "{n}"]
+    key: local_ddgs_news
+    timeout: 8
+    output_format: json
+    use_lang_region: true
+
+  local_ddgs_images:
+    type: cli
+    enabled: true
+    categories: [images]
+    cli_command: ddgs
+    cli_args: ["images", "-q", "{query}", "-m", "{n}"]
+    key: local_ddgs_images
+    timeout: 8
+    output_format: json
+    use_lang_region: true
+
+  local_ddgs_videos:
+    type: cli
+    enabled: true
+    categories: [videos]
+    cli_command: ddgs
+    cli_args: ["videos", "-q", "{query}", "-m", "{n}"]
+    key: local_ddgs_videos
+    timeout: 8
+    output_format: json
+    use_lang_region: true
+
+  local_baidu:
+    type: html
+    enabled: true
+    categories: [chinese]
+    url: "https://www.baidu.com/s"
+    query_param: wd
+    method: GET
+    timeout: 8
+    format: html
+    # 结果链接走 baidu.com/link 跳转壳：与主链 baidu 引擎同契约（engines_base
+    # 同名同义），不解析会在主链 serp_guard 整批被杀。解不开的按不可核验
+    # 信源丢弃。
+    resolve_redirects: true
+    extra_params:
+      ie: utf-8
+
+  local_sogou:
+    type: html
+    enabled: true
+    categories: [chinese]
+    url: "https://www.sogou.com/web"
+    query_param: query
+    method: GET
+    timeout: 8
+    format: html
+    # 结果链接走 sogou.com/link 会话型跳转壳：Chrome 指纹下是 200 小页 +
+    # window.location.replace(真实URL)，可无会话解析（2026-10-06 实测）；
+    # 不解析会在主链 serp_guard 整批被杀（returned 10 → kept 1 的根因）。
+    resolve_redirects: true
+
+  local_360:
+    type: html
+    enabled: true
+    categories: [chinese]
+    family: web_general
+    url: "https://www.so.com/s"
+    query_param: q
+    method: GET
+    timeout: 8
+    format: html
+    # 不声明 resolve_redirects（2026-10-06 实测）：so.com/link 需 QiHoo GUID
+    # cookie 链，chrome131 指纹直连仍 400，声明了只会把结果整条丢弃。
+    extra_params:
+      ie: utf-8
+
+  local_jisilu:
+    type: html
+    enabled: true
+    categories: [finance, chinese]
+    family: social
+    url: "https://www.jisilu.cn/explore/"
+    query_param: keyword
+    method: GET
+    timeout: 8
+    format: html
+
+  local_arxiv:
+    type: xml
+    enabled: true
+    categories: [academic]
+    url: "http://export.arxiv.org/api/query"
+    query_param: search_query
+    method: GET
+    timeout: 15
+    format: xml
+    extra_params:
+      start: 0
+      max_results: "{n}"
+
+  local_pubmed:
+    type: json
+    enabled: true
+    categories: [academic]
+    url: "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+    query_param: term
+    method: GET
+    timeout: 12
+    format: json
+    extra_params:
+      db: pubmed
+      retmode: json
+      retmax: "{n}"
+      datetype: pdat
+    # 时间窗下推：mindate/maxdate + datetype=pdat（出版日期）
+    filter_args:
+      since: [[mindate, "{since_iso}"]]
+      until: [[maxdate, "{until_iso}"]]
+
+  local_crossref:
+    type: json
+    enabled: true
+    categories: [academic]
+    url: "https://api.crossref.org/works"
+    query_param: query
+    method: GET
+    timeout: 12
+    format: json
+    extra_params:
+      rows: "{n}"
+      mailto: unified-search@local
+
+  local_semantic_scholar:
+    type: json
+    enabled: true
+    categories: [academic]
+    url: "https://api.semanticscholar.org/graph/v1/paper/search"
+    query_param: query
+    method: GET
+    timeout: 12
+    format: json
+    extra_params:
+      limit: "{n}"
+      fields: title,abstract,url
+
+  local_bing_news:
+    type: rss
+    enabled: true
+    categories: [news]
+    url: "https://www.bing.com/news/search"
+    query_param: q
+    method: GET
+    timeout: 8
+    format: rss
+    extra_params:
+      format: rss
+    note: ddgs bing news backend unreliable, use RSS directly
+
+  local_google_news:
+    type: rss
+    enabled: true
+    categories: [news]
+    url: "https://news.google.com/rss/search"
+    query_param: q
+    method: GET
+    timeout: 8
+    format: rss
+    note: ddgs google news backend unreliable, use RSS directly
+
+  local_duckduckgo_news:
+    type: cli
+    enabled: true
+    categories: [news]
+    cli_command: ddgs
+    cli_args: ["news", "-q", "{query}", "-m", "{n}"]
+    key: local_duckduckgo_news
+    timeout: 15
+    output_format: json
+    fallback_type: html
+    fallback_url: "https://duckduckgo.com/html/"
+    fallback_param: q
+
+  local_github:
+    type: json
+    enabled: true
+    categories: [code]
+    url: "https://api.github.com/search/repositories"
+    query_param: q
+    method: GET
+    timeout: 10
+    format: json
+    extra_params:
+      per_page: "{n}"
+    headers:
+      Accept: application/vnd.github.v3+json
+      User-Agent: unified-search-local/1.0.1
+    # 时间窗下推：created 限定符追加进 q（参数名与 query_param 相同时自动追加，不重复 query）
+    filter_args:
+      since: [[q, "created:>={since_iso}"]]
+      until: [[q, "created:<={until_iso}"]]
+
+  local_stackoverflow:
+    type: json
+    enabled: true
+    categories: [code]
+    url: "https://api.stackexchange.com/2.3/search/advanced"
+    query_param: q
+    method: GET
+    timeout: 10
+    format: json
+    extra_params:
+      site: stackoverflow
+      pagesize: "{n}"
+      order: desc
+      sort: relevance
+    # 时间窗下推：fromdate/todate（unix 时间戳）
+    filter_args:
+      since: [[fromdate, "{since_epoch}"]]
+      until: [[todate, "{until_epoch}"]]
+
+  local_gitlab:
+    type: json
+    enabled: true
+    categories: [code]
+    url: "https://gitlab.com/api/v4/search"
+    query_param: search
+    method: GET
+    timeout: 10
+    format: json
+    extra_params:
+      per_page: "{n}"
+      scope: projects
+    # 时间窗下推：created_after/created_before（ISO 日期）
+    filter_args:
+      since: [[created_after, "{since_iso}"]]
+      until: [[created_before, "{until_iso}"]]
+
+  local_npm:
+    type: json
+    enabled: true
+    categories: [code]
+    url: "https://registry.npmjs.org/-/v1/search"
+    query_param: text
+    method: GET
+    timeout: 8
+    format: json
+    extra_params:
+      size: "{n}"
+
+  local_wikipedia:
+    type: json
+    enabled: true
+    categories: [reference]
+    url: "https://en.wikipedia.org/w/api.php"
+    query_param: srsearch
+    method: GET
+    timeout: 8
+    format: json
+    extra_params:
+      action: query
+      list: search
+      format: json
+      srlimit: "{n}"
+    note: ddgs wikipedia backend unreliable, use MediaWiki API directly
+
+  local_wiktionary:
+    type: json
+    enabled: true
+    categories: [reference]
+    url: "https://en.wiktionary.org/w/api.php"
+    query_param: srsearch
+    method: GET
+    timeout: 8
+    format: json
+    extra_params:
+      action: query
+      list: search
+      format: json
+      srlimit: "{n}"
+
+  local_wikiquote:
+    type: json
+    enabled: true
+    categories: [reference]
+    url: "https://en.wikiquote.org/w/api.php"
+    query_param: srsearch
+    method: GET
+    timeout: 8
+    format: json
+    extra_params:
+      action: query
+      list: search
+      format: json
+      srlimit: "{n}"
+
+  local_imdb:
+    # 与主仓 imdb 同源：suggestion API（由 argo 主引擎 type=imdb 实现；
+    # local-search 内 html 路径已弃用，保留条目供垂直分类与健康探测）
+    type: html
+    enabled: false
+    categories: [vertical]
+    url: "https://www.imdb.com/find/"
+    query_param: q
+    method: GET
+    timeout: 10
+    format: html
+    extra_params:
+      ref_: nv_sr_sm
+
+  local_goodreads:
+    type: html
+    enabled: false
+    categories: [vertical]
+    url: "https://www.goodreads.com/search"
+    query_param: q
+    method: GET
+    timeout: 10
+    format: html
+    extra_params:
+      search_type: books
+
+  local_openstreetmap:
+    type: json
+    enabled: true
+    categories: [vertical]
+    url: "https://nominatim.openstreetmap.org/search"
+    query_param: q
+    method: GET
+    timeout: 10
+    format: json
+    extra_params:
+      format: json
+      limit: "{n}"
+      addressdetails: 1
+    headers:
+      User-Agent: unified-search-local/1.0.1

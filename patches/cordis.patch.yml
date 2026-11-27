@@ -1,0 +1,133 @@
+# Your patch layer for this dsh profile, applied after every bundle layer:
+# a top-level YAML array of loader patch entries (id-targeted config
+# overrides, disables, and insert lists; `!!js` expressions allowed).
+- id: web
+  config:
+    searchProvider: modsearch
+    fetchProvider: http
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: deepseek-account
+    model: deepseek-flash
+    reasoningEffort: high
+- id: ui-settings-account
+  name: "@deepseek-ai/dsh-client-ui-settings-account"
+  config:
+    version: 1
+    step: done
+    purpose: both
+    process: detailed
+    completion: completed
+    usage: detailed
+    developerTools: true
+- id: ui-chat
+  name: "@deepseek-ai/dsh-client-ui-chat"
+  config:
+    transcriptView: detailed
+    performanceUsage: detailed
+- id: ui-settings
+  name: "@deepseek-ai/dsh-client-ui-settings"
+  config:
+    enabled: true
+- id: plugin-market
+  name: "@deepseek-ai/dsh-plugin-market"
+  config:
+    # 默认 15s；dshmarket.com 约 3 MB 的索引实测需要 ~20s，故放宽。
+    fetchTimeoutMs: 45000
+    indexes:
+      - https://dshopen.org/index.json
+      - https://bruc3van.com/dsh-plugins/index.json
+      - https://dshmarket.com/index.json
+      - https://realoiyo.github.io/dsh-plugin-market/index.json
+- id: vision-router
+  name: dsh-vision-router
+  config:
+    progressiveTools: false
+    onboardingSeen: true
+- id: dsh-whale-widget
+  disabled: false
+- id: dsh-video-skin
+  disabled: false
+- id: ui-theme
+  name: "@deepseek-ai/dsh-client-ui-theme"
+  config:
+    preference: dark
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      kimi:
+        displayName: Kimi
+        apiKeyEnv: KIMI_API_KEY
+        api: openai-completions
+        baseURL: https://api.moonshot.cn/v1
+        models:
+          - id: kimi-k3.1-pro
+            name: Kimi K3.1 Pro
+            contextWindow: 1048576
+          - id: kimi-k3
+            name: Kimi K3
+            contextWindow: 1048576
+- id: mcp-argo
+  disabled: false
+- id: wallpaper-engine
+  disabled: false
+- id: wallpaper-engine-about-notice
+  disabled: false
+- id: wallpaper-engine-mascot-avatar
+  disabled: false
+- id: wallpaper-engine-media-bridge
+  disabled: false
+- id: wallpaper-engine-pet-link
+  disabled: false
+- id: wallpaper-engine-fx
+  disabled: false
+- id: wallpaper-engine-parallax
+  disabled: false
+- id: wallpaper-engine-fonts
+  disabled: false
+- id: dsh-memory-evolve
+  disabled: false
+- id: modsearch
+  disabled: false
+- id: dsh-search-pull
+  disabled: false
+- id: dsh-web-access
+  config:
+    requireToggle: false
+- insert:
+    - id: cc-switch-mcp-node_repl
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        command: C:\Users\Lenovo\AppData\Local\OpenAI\Codex\runtimes\cua_node\bfa21d187eb00b05\bin\node_repl.exe
+        env:
+          BROWSER_USE_AVAILABLE_BACKENDS: chrome,iab,mcpapps
+          BROWSER_USE_CODEX_APP_BUILD_FLAVOR: prod
+          BROWSER_USE_CODEX_APP_VERSION: 26.1111.21308
+          BROWSER_USE_TINYSKY_ENABLED: '1'
+          CODEX_CLI_PATH: C:\Users\Lenovo\AppData\Local\OpenAI\Codex\bin\c38161ad8494f88c\codex.exe
+          CODEX_HOME: C:\Users\Lenovo\.codex
+          NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER: Control the in-app browser in conjunction with the Browser Plugin.
+          NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME: Control the Chrome browser in
+            conjunction with the Chrome Plugin. Prefer this method of
+            controlling Chrome over alternatives (such as Computer Use) unless
+            the user explicitly mentions an alternative.
+          NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS: '1000'
+          NODE_REPL_NODE_MODULE_DIRS: C:\Users\Lenovo\AppData\Local\OpenAI\Codex\runtimes\cua_node\bfa21d187eb00b05\bin\node_modules
+          NODE_REPL_NODE_PATH: C:\Users\Lenovo\AppData\Local\OpenAI\Codex\runtimes\cua_node\bfa21d187eb00b05\bin\node.exe
+          NODE_REPL_TRUSTED_CODE_PATHS: C:\Users\Lenovo\.codex;C:\Users\Lenovo\AppData\Local\OpenAI\Codex\runtimes\cua_node\bfa21d187eb00b05\bin\node_modules
+          NODE_REPL_TRUSTED_SERVICES: '{"browser":"C:/Users/Lenovo/.codex/plugins/cache/openai-bundled/browser/26.1111.21308/scripts/browser-service.mjs","sky":"@oai/sky/service"}'
+          NODE_REPL_UNTRUSTED_ENV_ALLOWLIST: CODEX_WINDOWS_REGISTERED_CORE
+          SKY_CUA_NATIVE_PIPE: '1'
+          SKY_CUA_NATIVE_PIPE_DIRECTORY: \\.\pipe\codex-computer-use-ce50514b-5776-4cf2-9397-b1aaa1b0d9d7
+        env_vars:
+          - BROWSER_USE_ACCESS_EXECUTOR_ID
+          - BROWSER_USE_ACCESS_PIPE_PATH
+          - BROWSER_USE_ACCESS_VERIFYING_IDENTITY
+          - CODEX_WINDOWS_REGISTERED_CORE
+        startup_timeout_sec: 120
+        serverName: node_repl
+        transport: stdio
+- id: tool-pcb-parts-search
+  disabled: false

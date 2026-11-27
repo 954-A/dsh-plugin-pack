@@ -1,0 +1,26 @@
+{
+  "name": "dsh-obsidian-inbox",
+  "version": "0.2.3-compat.1",
+  "private": true,
+  "description": "Obsidian knowledge-base ingest workflow for DSH 0.2.1-rc.3: a bundled obsidian-inbox skill plus the obsidian_validate_vault tool. Compatible build of Leo3-7/dsh-obsidian-inbox (original used the retired ctx.skills.registerProvider API).",
+  "type": "module",
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "lib",
+    "skills",
+    "cordis.patch.yml"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "dsh-skills",
+    "obsidian",
+    "knowledge-base"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

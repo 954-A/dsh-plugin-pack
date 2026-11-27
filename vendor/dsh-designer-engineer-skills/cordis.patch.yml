@@ -1,0 +1,4 @@
+# Mounts the row that registers all 16 skills from emilkowalski/skills.
+- insert:
+    - id: dsh-designer-engineer-skills
+      name: dsh-designer-engineer-skills

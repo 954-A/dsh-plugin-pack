@@ -1,0 +1,5 @@
+# Mounts the compat row that registers the obsidian-inbox skill and its
+# obsidian_validate_vault tool.
+- insert:
+    - id: dsh-obsidian-inbox
+      name: dsh-obsidian-inbox

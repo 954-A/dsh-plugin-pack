@@ -1,0 +1,17 @@
+# argo-search bundle patch (local compatibility rewrite).
+#
+# Upstream mounts the MCP server through `npx -y github:taxueseek/argo`, which
+# cannot work on this machine: node/npx is not on PATH (DSH ships its own
+# runtime), and PATH's `python` is the Microsoft Store placeholder stub. The
+# launcher therefore runs straight from the installed package with the host's
+# own Node, and `bin/argo.js` resolves the host's bundled Python.
+
+- insert:
+    - id: mcp-argo
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: argo
+        transport: stdio
+        command: '@@NODE_EXE@@'
+        args:
+                    - '@@PROFILE_DIR@@/vendor/argo-search/bin/argo.js'

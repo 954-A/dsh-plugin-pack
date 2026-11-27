@@ -1,0 +1,89 @@
+{
+  "name": "argo-search",
+  "version": "2.10.1",
+  "description": "Argo 阿尔戈 — 统一搜索与证据核验。推荐 npx -y argo-search（npm 发布版）或 install.sh 安装。多语言路由、284 个源（240 个免密钥开箱可用）、影视/体育/金融等垂直源、19 个 MCP 工具（与 CLI 能力面对齐）。",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "search",
+    "web-search",
+    "research",
+    "ai-agent",
+    "claude",
+    "grok",
+    "kimi",
+    "codex",
+    "argo",
+    "npx"
+  ],
+  "license": "Apache-2.0",
+  "author": "Argo Search",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/taxueseek/argo.git"
+  },
+  "bin": {
+    "argo-search": "bin/argo.js"
+  },
+  "files": [
+    "bin/",
+    "scripts/",
+    "config.yaml",
+    "engines/",
+    "backends/",
+    "data/",
+    "sub-skills/",
+    "assets/",
+    "docs/ADDING_NEW_ENGINE.md",
+    "docs/ARGO_INTRO.md",
+    "docs/DATA_SOURCE_GAPS.md",
+    "docs/DESIGN_LOCAL_DATA_FUSION.md",
+    "docs/ENGINE_CATALOG.md",
+    "docs/MCP_SETUP.md",
+    "docs/PLATFORM_PATHS.md",
+    "docs/SEARCH_ARCHIVE.md",
+    "docs/为什么选择argo.md",
+    "docs/RELEASE_NOTES_v2.8.0.md",
+    "docs/RELEASE_NOTES_v2.8.2.md",
+    "docs/RELEASE_NOTES_v2.8.3.md",
+    "docs/RELEASE_NOTES_v2.8.4.md",
+    "docs/RELEASE_NOTES_v2.8.5.md",
+    "docs/RELEASE_NOTES_v2.8.6.md",
+    "docs/RELEASE_NOTES_v2.8.7.md",
+    "docs/RELEASE_NOTES_v2.8.8.md",
+    "docs/RELEASE_NOTES_v2.8.9.md",
+    "docs/RELEASE_NOTES_v2.9.0.md",
+    "docs/RELEASE_NOTES_v2.10.1.md",
+    "docs/RELEASE_NOTES_v2.10.0.md",
+    "docs/RELEASE_NOTES_v2.9.9.md",
+    "docs/RELEASE_NOTES_v2.9.8.md",
+    "docs/assets/",
+    "docs/engines/",
+    "cordis.patch.yml",
+    "mcp/clients.yaml",
+    "packages/dsh-plugin/",
+    "README.md",
+    "SKILL.md",
+    "references/query-templates.yaml",
+    "references/query-templates.md",
+    "LICENSE",
+    "!**/__pycache__/**",
+    "!**/*.pyc",
+    "!sub-skills/**/__pycache__/**",
+    "!sub-skills/**/*.pyc",
+    "!sub-skills/**/tests/**",
+    "!sub-skills/**/references/**",
+    "!assets/readme/*.webp",
+    "!data/jobs"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

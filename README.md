@@ -9,12 +9,14 @@
 ## 快速开始
 
 ```powershell
-git clone https://github.com/<your-name>/dsh-plugin-pack.git
+git clone https://github.com/954-A/dsh-plugin-pack.git
 cd dsh-plugin-pack
 # 先让 DSH 至少启动过一次，确保 ~/.dsh/profiles/desktop 存在
 ./setup.ps1
 # 然后重启 DSH 桌面版
 ```
+
+没有 git、拿到的是 zip 的话：解压后**双击 setup.cmd** 即可（它会绕过 PowerShell 执行策略；直接双击 setup.ps1 在新系统上会被策略拦住）。
 
 不想直接跑脚本，可以看脚本内容再跑：它只做四件事——复制 `vendor/`、改 profile 的 `package.json`、`pnpm install`、按 id 去重地追加 `cordis.patch.yml` 行。加 `-DryRun` 只看不写。
 

@@ -1,4 +1,4 @@
-<#
+﻿<#
   setup.ps1 — 把本仓库里的插件装配进一个 DSH profile。
 
   用法（PowerShell，不需要管理员）：
@@ -82,7 +82,7 @@ $patched = 0
 if (-not $DryRun) {
   Get-ChildItem $dstVendor -Recurse -File -Include *.yml,*.yaml,*.js,*.json -ErrorAction SilentlyContinue | ForEach-Object {
     $t = Get-Content $_.FullName -Raw -Encoding UTF8
-    if ($t -match '@@(NODE_EXE|PROFILE_DIR|DSH_HOME)@@') {
+    if ($t.Contains('@@NODE_EXE@@') -or $t.Contains('@@PROFILE_DIR@@') -or $t.Contains('@@DSH_HOME@@')) {
       $t = $t.Replace('@@NODE_EXE@@', $nodeFwd).Replace('@@PROFILE_DIR@@', $profFwd).Replace('@@DSH_HOME@@', $dshFwd)
       [System.IO.File]::WriteAllText($_.FullName, $t, $Utf8)
       $patched++
@@ -104,8 +104,11 @@ $manifest = Get-Content (Join-Path $RepoRoot 'plugins.json') -Raw -Encoding UTF8
 $added = @()
 foreach ($prop in $manifest.localBundles.PSObject.Properties) {
   $name = $prop.Name
+  # vendor 目录名可能与包名不同（如 @castorice-mo/dsh-web-access -> vendor/dsh-web-access）
+  $dirName = ([string]$prop.Value) -replace '^file:\.?/?vendor/', '' -replace '/$', ''
+  if (-not (Test-Path (Join-Path $srcVendor $dirName))) { $dirName = $name }
   if (-not $pkg.dependencies.PSObject.Properties[$name]) {
-    $pkg.dependencies | Add-Member -NotePropertyName $name -NotePropertyValue "file:./vendor/$name" -Force
+    $pkg.dependencies | Add-Member -NotePropertyName $name -NotePropertyValue "file:./vendor/$dirName" -Force
     $added += $name
   }
 }
@@ -144,6 +147,11 @@ if ($SkipInstall) {
   Write-Step 'pnpm install'
   Push-Location $ProfileDir
   try { & $node $pnpm install --prefer-offline } finally { Pop-Location }
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warn2 "pnpm install 退出码 $LASTEXITCODE —— 依赖可能没装全，请在该 profile 目录手动重跑 pnpm install 看报错"
+  } else {
+    Write-Ok '依赖安装完成'
+  }
 }
 
 # ---------- 5. 合并 patch 行 ----------
